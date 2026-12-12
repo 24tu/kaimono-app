@@ -1,5 +1,5 @@
 /**
- * おかいものメモ のデータ保存係（Googleスプレッドシートに貼り付けて使う）  第1版
+ * おかいものメモ のデータ保存係（Googleスプレッドシートに貼り付けて使う）  第2版
  *
  * はじめて使うとき:
  *   1. スプレッドシートの「拡張機能」→「Apps Script」を開き、このコードを全部貼り付けて保存
@@ -8,6 +8,13 @@
  *   4. 「デプロイ」→「新しいデプロイ」→ 種類「ウェブアプリ」
  *        次のユーザーとして実行: 自分 / アクセスできるユーザー: 全員
  *      → 表示された「ウェブアプリのURL」をメモする
+ *
+ * 家族が買い物メモに追加したとき、すぐ通知したい場合（第2版から）:
+ *   GitHub で作ったトークンを「プロジェクトの設定（歯車）」→「スクリプト プロパティ」に
+ *   プロパティ GITHUB_TOKEN として保存する。なければ、この通知だけ動かない（ほかはそのまま使える）
+ *   トークンは fine-grained、リポジトリ 24tu/kaimono-app だけ、権限は Contents: Read and write（dispatches に必要）。
+ *   期限が切れると通知が止まり、アプリの設定画面に「止まっています」と出る。作り直して入れ替える
+ *   入れたら関数「checkGithub」を実行して、ログに 200 と出れば OK
  *
  * コードを新しくしたとき（URLは変わりません）:
  *   1. コードを全部貼り替えて保存 → 「setup」を実行
@@ -21,7 +28,9 @@
  *   settings … 共有の設定（lead=何日前から知らせるか など）
  */
 
-const VERSION = 1;
+const VERSION = 2;
+const GITHUB_REPO = "24tu/kaimono-app";   // 通知係（GitHub Actions）がいる場所
+const DISPATCH_GAP_SEC = 40;              // 続けて追加されたときは、この秒数の間は知らせ直さない（通知係が60秒待ってまとめる）
 
 const SHEETS = {
   items:    ["id", "name", "cat", "every", "last", "memo", "createdAt", "updatedAt"],
@@ -56,13 +65,26 @@ function doPost(e) {
 
     switch (req.action) {
       case "load":        return reply({ ok: true, version: VERSION, ...loadAll() });
-      case "upsert":      return reply(withLock(() => { checkEditable(req.sheet); return { ok: true, id: upsert(req.sheet, req.rec) }; }));
+      case "upsert": {
+        const rec = { ...req.rec };
+        const restore = !!rec.restore;   // 「取り消す」で戻した行（新しい追加ではない）
+        delete rec.restore;
+        const res = withLock(() => {
+          checkEditable(req.sheet);
+          const isNew = req.sheet === "list" && !restore && !rec.addedAt && !hasId("list", rec.id);
+          return { ok: true, id: upsert(req.sheet, rec), isNew };
+        });
+        // 家族が手で追加した物は、通知係に知らせる
+        if (res.isNew && rec.by && rec.by !== "自動" && !isTrue(rec.done)) dispatchAdded();
+        return reply({ ok: true, id: res.id });
+      }
       case "remove":      return reply(withLock(() => { checkEditable(req.sheet); removeRow(req.sheet, req.id); return { ok: true }; }));
       case "setSetting":  return reply(withLock(() => setSetting(String(req.key), req.value)));
       case "subscribe":   return reply(withLock(() => ({ ok: true, id: upsert("subs", req.sub) })));
       case "unsubscribe": return reply(withLock(() => { removeRow("subs", req.id); return { ok: true }; }));
       case "daily":       return reply(withLock(() => daily()));
       case "subs":        return reply({ ok: true, subs: rows("subs") });
+      case "added":       return reply(withLock(() => added()));
       default:            return reply({ ok: false, error: "unknown_action" });
     }
   } catch (err) {
@@ -72,6 +94,64 @@ function doPost(e) {
 
 function doGet() {
   return reply({ ok: true, version: VERSION, message: "おかいものメモのデータ保存係は動いています" });
+}
+
+// ---------- 家族が追加したときの通知 ----------
+
+function hasId(name, id) {
+  if (!id) return false;
+  const sh = sheet(name);
+  if (sh.getLastRow() < 2) return false;
+  const col = headerOf(sh).indexOf("id") + 1;
+  return sh.getRange(2, col, sh.getLastRow() - 1, 1).getValues().some(r => String(r[0]) === String(id));
+}
+
+/** GitHub Actions の「追加の通知」を動かす。トークンがなければ何もしない */
+function dispatchAdded() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const token = props.getProperty("GITHUB_TOKEN");
+    if (!token) return;
+    const last = Number(props.getProperty("LAST_DISPATCH") || 0);
+    if (Date.now() - last < DISPATCH_GAP_SEC * 1000) return;
+    const res = UrlFetchApp.fetch("https://api.github.com/repos/" + GITHUB_REPO + "/dispatches", {
+      method: "post",
+      contentType: "application/json",
+      headers: { Authorization: "Bearer " + token, Accept: "application/vnd.github+json" },
+      payload: JSON.stringify({ event_type: "added" }),
+      muteHttpExceptions: true,
+    });
+    const code = res.getResponseCode();
+    if (code === 204) {   // 受け付けられたときだけ「知らせた」にする
+      props.setProperty("LAST_DISPATCH", String(Date.now()));
+      props.deleteProperty("DISPATCH_ERROR");
+    } else {
+      props.setProperty("DISPATCH_ERROR", new Date().toISOString() + " " + code);
+      Logger.log("通知係に知らせられませんでした: " + code);
+    }
+  } catch (e) {
+    PropertiesService.getScriptProperties().setProperty("DISPATCH_ERROR", new Date().toISOString() + " " + e);
+    Logger.log("通知係に知らせられませんでした: " + e);
+  }
+}
+
+/** 前回の通知のあとに家族が追加した物と、送り先の端末を返す（通知係が呼ぶ） */
+function added() {
+  const settings = loadSettings();
+  const now = new Date().toISOString();
+  const since = settings.addNotifiedAt || new Date(Date.now() - 10 * 60000).toISOString();
+  const items = rows("list").filter(r => !isTrue(r.done) && r.by && r.by !== "自動" && String(r.addedAt || r.createdAt) > String(since))
+    .map(r => ({ name: String(r.name), by: String(r.by), memo: String(r.memo || "") }));
+  setSetting("addNotifiedAt", now);
+  return { ok: true, items, subs: rows("subs") };
+}
+
+/** スクリプト プロパティに GITHUB_TOKEN が入っているか確かめる（エディタから実行） */
+function checkGithub() {
+  const token = PropertiesService.getScriptProperties().getProperty("GITHUB_TOKEN");
+  if (!token) { Logger.log("GITHUB_TOKEN がまだありません"); return; }
+  const res = UrlFetchApp.fetch("https://api.github.com/repos/" + GITHUB_REPO, { headers: { Authorization: "Bearer " + token }, muteHttpExceptions: true });
+  Logger.log("GitHub の返事: " + res.getResponseCode() + "（200 なら OK）");
 }
 
 // ---------- 毎朝の仕事 ----------
@@ -187,7 +267,10 @@ function loadSettings() {
 }
 
 function loadAll() {
-  return { items: rows("items"), list: rows("list"), buys: rows("buys"), settings: loadSettings(), subsCount: rows("subs").length };
+  const props = PropertiesService.getScriptProperties();
+  const addNotify = !!props.getProperty("GITHUB_TOKEN");
+  const addNotifyError = addNotify ? (props.getProperty("DISPATCH_ERROR") || "") : "";
+  return { items: rows("items"), list: rows("list"), buys: rows("buys"), settings: loadSettings(), subsCount: rows("subs").length, addNotify, addNotifyError };
 }
 
 /** id が同じ行があれば書きかえ、なければ追加する。知らない項目は列を増やして保存する */
@@ -196,7 +279,7 @@ function upsert(name, rec) {
   const id = String(rec.id || Utilities.getUuid());
   const now = new Date().toISOString();
   const data = { ...rec, id, updatedAt: now };
-  const header = ensureColumns(sh, ["id", ...Object.keys(data), "createdAt"]);
+  let header = ensureColumns(sh, ["id", ...Object.keys(data), "createdAt"]);
 
   const ids = sh.getLastRow() > 1 ? sh.getRange(2, header.indexOf("id") + 1, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : [];
   const at = ids.indexOf(id);
@@ -206,6 +289,7 @@ function upsert(name, rec) {
     sh.getRange(at + 2, 1, 1, header.length).setValues([row]);
   } else {
     data.createdAt = data.createdAt || now;
+    if (name === "list") { data.addedAt = data.addedAt || now; header = ensureColumns(sh, ["addedAt"]); }   // サーバーの時計での追加時刻（通知用）。戻した行は元の時刻のまま
     const row = header.map(h => cell(data[h]));
     sh.getRange(sh.getLastRow() + 1, 1, 1, header.length).setValues([row]);
   }

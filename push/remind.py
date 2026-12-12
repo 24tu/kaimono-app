@@ -9,6 +9,7 @@
   python push/remind.py          毎朝の仕事
   python push/remind.py test     全部の端末にテスト通知だけ送る
   python push/remind.py dry      スプレッドシートには頼むが、通知は送らずに表示だけする
+  python push/remind.py added    家族が買い物メモに追加した物を、追加した人以外に知らせる
 
 必要な環境変数（GitHub の Secrets に入れる）:
   GAS_URL       Apps Script のウェブアプリURL
@@ -18,6 +19,7 @@
 import json
 import os
 import sys
+import time
 
 import requests
 
@@ -45,7 +47,6 @@ def send_all(subs, message):
     data = json.dumps({**message, "url": APP_URL}, ensure_ascii=False)
     sent = 0
     for s in subs:
-        who = s.get("who") or "名前なし"
         try:
             webpush(
                 subscription_info={"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}},
@@ -56,19 +57,40 @@ def send_all(subs, message):
                 headers={"Urgency": "normal"},
             )
             sent += 1
-            print(f"送りました: {who}")
         except WebPushException as e:
             code = e.response.status_code if e.response is not None else None
             if code in (404, 410):
-                print(f"使われていない端末を消します: {who}")
+                print("使われていない端末を1台消します")
                 ask("unsubscribe", id=s["id"])
             else:
-                print(f"送れませんでした: {who} ({code}) {e}")
+                print(f"送れなかった端末があります（{code}）")
     return sent
+
+
+def notify_added():
+    j = ask("added")
+    items = j["items"]
+    print(f"追加された物 {len(items)}件")
+    if not items:
+        return
+    sent = 0
+    for s in j["subs"]:
+        mine = (s.get("who") or "").strip()
+        others = [x for x in items if x["by"].strip() != mine] if mine else items
+        if not others:
+            continue
+        people = "・".join(dict.fromkeys(x["by"] for x in others))
+        names = "、".join(dict.fromkeys(x["name"] + (f"（{x['memo']}）" if x["memo"] else "") for x in others))
+        message = {"title": f"🛒 {people}が買い物メモに追加", "body": names, "tag": f"added-{int(time.time())}"}
+        sent += send_all([s], message)
+    print(f"{sent}台に送りました")
 
 
 def main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "daily"
+    if mode == "added":
+        notify_added()
+        return
     if mode == "test":
         subs = ask("subs")["subs"]
         message = {"title": "🛒 テスト通知", "body": "おかいものメモの通知が届きました", "tag": "test"}
@@ -80,8 +102,11 @@ def main():
     if not message:
         print("今日は知らせることがありません")
         return
-    print(f"通知: {message['title']} / {message['body']}  → {len(subs)}台")
+    # 公開リポジトリの実行ログは誰でも見られるので、品名や名前は出さない
+    print(f"通知を {len(subs)}台に送ります")
     if mode == "dry":
+        if os.environ.get("SHOW_TEXT"):   # PCで確かめるときだけ文面を出す
+            print(message)
         return
     if not subs:
         print("通知を受け取る端末がまだありません（アプリの設定で「通知を受け取る」を押してください）")
