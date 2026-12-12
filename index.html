@@ -160,13 +160,16 @@ nav.tabs button svg { width: 24px; height: 24px; }
 nav.tabs button[aria-selected="true"] { color: var(--accent); font-weight: 700; }
 nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--over); color: #fff; font-size: 11px; line-height: 18px; font-weight: 700; }
 
+/* 一覧に重ならないよう、画面の上に出す */
 #toast {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(86px + env(safe-area-inset-bottom, 0px)); z-index: 30;
-  background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw;
-  display: flex; gap: 12px; align-items: center;
+  position: fixed; left: 50%; transform: translateX(-50%); top: calc(10px + env(safe-area-inset-top, 0px)); z-index: 30;
+  background: var(--ink); color: var(--bg); padding: 10px 12px 10px 16px; border-radius: 14px; font-size: 14px;
+  width: min(528px, calc(100vw - 24px)); display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  box-shadow: 0 6px 20px rgba(0,0,0,.25);
 }
-#toast button { background: none; border: 0; color: var(--accent); font-weight: 700; padding: 0; }
-@media (prefers-color-scheme: dark) { #toast button { color: #2e7d5b; } }
+#toast span { flex: 1 1 12em; }
+#toast button { background: var(--accent-soft); color: var(--accent); border: 0; border-radius: 10px; font-weight: 700; padding: 8px 12px; white-space: nowrap; font-size: 14px; }
+#toast .tclose { background: none; color: inherit; opacity: .7; padding: 8px 6px; }
 </style>
 </head>
 <body>
@@ -256,7 +259,7 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
 
 <script>
 "use strict";
-const APP_VERSION = "5";
+const APP_VERSION = "7";
 const NEED_SERVER = 1;   // このアプリに必要なスプレッドシート側（Apps Script）の版
 const VAPID_PUBLIC = "BIGn9zANQNFWKftvzFc-4O-YBKAypD5CZmjrG07fW13PAUSMWWNNkfcgQaal_s1plwwe9qoS9PorwlTMmZxArEQ";
 const CATS = ["日用品", "調味料", "食品", "その他"];
@@ -373,12 +376,16 @@ function newId() { return Date.now().toString(36) + Math.random().toString(36).s
 const isTrue = v => v === true || v === "TRUE" || v === "true" || v === 1;
 const norm = s => String(s ?? "").trim().replace(/\s+/g, " ");
 const lead = () => Number(state.settings.lead ?? DEFAULT_LEAD);
-function toast(msg, undo) {
+// actions: 取り消し用の関数1つ、または [{ label, fn }] の並び
+function toast(msg, actions) {
+  if (typeof actions === "function") actions = [{ label: "取り消す", fn: actions }];
+  actions = actions || [];
   const t = $("toast");
-  t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button type="button">取り消す</button>` : "");
-  if (undo) t.querySelector("button").onclick = () => { t.hidden = true; undo(); };
+  t.innerHTML = `<span>${esc(msg)}</span>` + actions.map((a, i) => `<button type="button" data-i="${i}">${esc(a.label)}</button>`).join("") +
+    (actions.length ? `<button type="button" class="tclose" aria-label="閉じる">✕</button>` : "");
+  t.querySelectorAll("button").forEach(b => b.onclick = () => { t.hidden = true; if (b.dataset.i !== undefined) actions[b.dataset.i].fn(); });
   t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), undo ? 5000 : 2600);
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), actions.length ? 7000 : 2600);
 }
 function persistCache() {
   save(KEY.cache, { items: state.items, list: state.list, buys: state.buys, settings: state.settings, subsCount: state.subsCount });
@@ -408,6 +415,7 @@ async function refresh(quiet) {
     ops.forEach(applyLocal);   // まだ送れていない変更を上にかさねる
     state.loaded = true; state.loadError = null;
     persistCache();
+    tidyUp();
     if (!quiet) toast("最新にしました");
   } catch (e) {
     state.loadError = e.message === "bad_token" ? "合言葉が違います。設定のつなぎ先を確認してください" : "読み込めませんでした。電波のよい場所でもう一度お試しください";
@@ -415,6 +423,17 @@ async function refresh(quiet) {
   }
   state.busy = false;
   render();
+}
+
+// 家族の端末や古い画面で記録された分も、周期に反映する。2人が同時に入れた同じ物は1つにまとめる
+function tidyUp() {
+  const o = state.items.map(it => recalcOp(it.id)).filter(Boolean);
+  const seen = new Map();
+  state.list.filter(r => !isTrue(r.done)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))).forEach(r => {
+    const k = norm(r.name);
+    if (seen.has(k)) o.push(removeOp("list", r.id)); else seen.set(k, r);
+  });
+  if (o.length) queue(...o);
 }
 
 // 変更はまず端末に置き、つながったら順に送る（電波がなくても消えない）
@@ -470,12 +489,59 @@ function statusOf(it) {
 }
 function openEntryOf(itemId) { return state.list.find(r => String(r.fromItem) === String(itemId) && !isTrue(r.done)); }
 function buysOf(itemId) { return state.buys.filter(b => String(b.itemId) === String(itemId)).sort((a, b) => String(b.date).localeCompare(String(a.date))); }
-function averageGap(itemId) {
-  const dates = [...new Set(buysOf(itemId).map(b => String(b.date).slice(0, 10)))].sort();
-  if (dates.length < 2) return null;
-  const gaps = dates.slice(1).map((d, i) => diffDays(d, dates[i])).filter(g => g > 0);
-  return gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null;
+// ---------- 周期を記録から決める ----------
+// 本当に買った記録（だいたいの日で入れた物は除く）を日付順に。同じ日の記録はまとめる
+const LEARN_LAST = 5;           // 直近何回分の間隔を使うか
+const MIN_DAYS = 7, MAX_DAYS = 365;   // 下限は「何日前から知らせるか」より長く
+const num = v => { const n = Number(String(v ?? "").replace(/[^\d.\-]/g, "")); return n > 0 ? n : 0; };
+function realBuys(itemId) {
+  const byDate = new Map();
+  buysOf(itemId).filter(b => !isTrue(b.approx)).forEach(b => {
+    const d = String(b.date).slice(0, 10);
+    const cur = byDate.get(d) || { date: d, qty: 0, noQty: false };
+    if (num(b.qty)) cur.qty += num(b.qty); else cur.noQty = true;
+    byDate.set(d, cur);
+  });
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
+// 記録からの周期。2回以上買った記録がないと null
+function learnCycle(it) {
+  const buys = realBuys(it.id);
+  if (buys.length < 2) return null;
+  const gaps = buys.slice(1).map((b, i) => ({ from: buys[i], days: diffDays(b.date, buys[i].date) })).filter(g => g.days > 0).slice(-LEARN_LAST);
+  if (!gaps.length) return null;
+  const last = buys[buys.length - 1];
+  const unit = it.unit || "個";
+  // 記録が1回分（間隔1つ）だけのうちは、ぶれを抑えるため目安の日数と半々にする
+  const one = gaps.length === 1;
+  const clamp = d => Math.min(MAX_DAYS, Math.max(MIN_DAYS, Math.round(one ? (d + baseOf(it)) / 2 : d)));
+  const note = one ? "。記録がまだ1回分なので、目安の日数と半々にしています" : "";
+  // 個数がそろっていれば「1日に使う量」から
+  if (gaps.every(g => g.from.qty > 0 && !g.from.noQty) && last.qty > 0 && !last.noQty) {
+    const used = gaps.reduce((a, g) => a + g.from.qty, 0), days = gaps.reduce((a, g) => a + g.days, 0);
+    const rate = used / days;
+    const d = clamp(last.qty / rate);
+    const rateText = rate >= 0.1 ? `1日に約${+rate.toFixed(2)}${unit}使う` : `約${Math.round(1 / rate)}日で1${unit}使う`;
+    return { days: d, how: "qty", text: `${rateText} → 今回${last.qty}${unit}なので約${Math.round(last.qty / rate)}日もつ（${gaps.length}回分の記録から${note}）` };
+  }
+  const avg = Math.round(gaps.reduce((a, g) => a + g.days, 0) / gaps.length);
+  return { days: clamp(avg), how: "avg", text: `これまで平均${avg}日ごとに買っている（${gaps.length}回分の記録から${note}）` };
+}
+const baseOf = it => Number(it.base) || Number(it.every) || DEFAULT_EVERY;
+const autoOn = it => it.auto === undefined || it.auto === "" || isTrue(it.auto);
+function cycleOf(it) {
+  const l = autoOn(it) ? learnCycle(it) : null;
+  return l ? l.days : baseOf(it);
+}
+// 記録が変わったあとに、通知の周期（every）を合わせる。毎朝の通知係は every を見る
+function recalcOp(itemId) {
+  const it = itemById(itemId);
+  if (!it) return null;
+  const every = cycleOf(it);
+  if (Number(it.every) === every && it.base) return null;
+  return upsertOp("items", it.base ? { id: it.id, every } : { id: it.id, every, base: baseOf(it) });
+}
+function recalc(itemId) { const op = recalcOp(itemId); if (op) queue(op); }
 // 買う時期が近いのに、まだ買い物メモに入っていない定期品
 function dueNotListed() {
   return state.items.map(it => ({ it, st: statusOf(it) }))
@@ -505,44 +571,88 @@ function toggleDone(id) {
     const o = [upsertOp("list", { id: r.id, done: true, doneAt: new Date().toISOString(), prevLast: it ? (it.last || "") : "" })];
     if (it) {
       o.push(upsertOp("items", { id: it.id, last: today }));
-      o.push(upsertOp("buys", { id: r.id, itemId: it.id, date: today, by: who() }));
+      o.push(upsertOp("buys", { id: r.id, itemId: it.id, date: today, by: who(), approx: false }));
     }
+    holdInPlace(r.id);
     queue(...o);
-    if (it) toast(`${it.name}：次は${shortDate(addDays(today, Number(it.every) || DEFAULT_EVERY))}ごろに知らせます`);
+    if (it) {
+      recalc(it.id);
+      toast(`${it.name}：次は${shortDate(addDays(today, cycleOf(itemById(it.id))))}ごろに知らせます`, [{ label: "値段・個数", fn: () => buyDetail(r.id) }]);
+    }
   } else {
     const o = [upsertOp("list", { id: r.id, done: false, doneAt: "" })];
-    if (it && String(it.last).slice(0, 10) === today) {
-      o.push(upsertOp("items", { id: it.id, last: r.prevLast || "" }));
-      if (state.buys.some(b => String(b.id) === String(r.id))) o.push(removeOp("buys", r.id));
+    const buy = state.buys.find(b => String(b.id) === String(r.id));
+    if (it && buy) {
+      // チェックしたときに付けた日付のままなら、前の日付に戻す（そのあと別に買っていれば、そのまま）
+      if (String(it.last).slice(0, 10) === String(buy.date).slice(0, 10)) o.push(upsertOp("items", { id: it.id, last: r.prevLast || "" }));
+      o.push(removeOp("buys", r.id));
     }
     queue(...o);
+    if (it) recalc(it.id);
   }
 }
 
 // 定期品を「この日に買った」にする（買い物メモに入っていれば、そちらもチェック）
-function markBought(itemId, date = todayISO()) {
+function markBought(itemId, date = todayISO(), approx = false) {
   const it = itemById(itemId);
   if (!it) return;
   const prev = it.last || "";
   const entry = openEntryOf(itemId);
-  const buyId = entry ? entry.id : newId();
+  const sameDay = entry && date === todayISO();
+  const buyId = sameDay ? entry.id : newId();
   const o = [];
   if (!prev || date >= String(prev).slice(0, 10)) o.push(upsertOp("items", { id: it.id, last: date }));
-  o.push(upsertOp("buys", { id: buyId, itemId: it.id, date, by: who() }));
-  if (entry && date === todayISO()) o.push(upsertOp("list", { id: entry.id, done: true, doneAt: new Date().toISOString(), prevLast: prev }));
+  o.push(upsertOp("buys", { id: buyId, itemId: it.id, date, by: who(), approx }));
+  if (sameDay) o.push(upsertOp("list", { id: entry.id, done: true, doneAt: new Date().toISOString(), prevLast: prev }));
   queue(...o);
-  toast(`${it.name}を${date === todayISO() ? "今日" : shortDate(date)}買ったことにしました`, () => {
+  recalc(it.id);
+  const acts = [{ label: "取り消す", fn: () => {
     const back = [upsertOp("items", { id: it.id, last: prev }), removeOp("buys", buyId)];
-    if (entry && date === todayISO()) back.push(upsertOp("list", { id: entry.id, done: false, doneAt: "" }));
+    if (sameDay) back.push(upsertOp("list", { id: entry.id, done: false, doneAt: "" }));
     queue(...back);
-  });
+    recalc(it.id);
+  } }];
+  if (!approx) acts.push({ label: "値段・個数", fn: () => buyDetail(buyId) });
+  toast(`${it.name}を${date === todayISO() ? "今日" : shortDate(date)}買ったことにしました`, acts);
 }
 
 function removeListEntry(id) {
   const r = state.list.find(x => String(x.id) === String(id));
   if (!r) return;
+  const it = r.fromItem && !isTrue(r.done) ? itemById(r.fromItem) : null;
+  if (it) { askStillHave(r, it); return; }
   queue(removeOp("list", id));
   toast(`「${r.name}」を消しました`, () => queue(upsertOp("list", r)));
+}
+
+// 定期品から入った物を消す：まだ家にあるなら、次に知らせる日を延ばす（買った記録にはしない）
+function askStillHave(r, it) {
+  const st = statusOf(it);
+  openSheet(`
+    <div style="display:flex;gap:12px;align-items:center"><span class="ico big">${iconOfItem(it)}</span><div><h2>${esc(it.name)}をメモから消す</h2><p class="note">いまは「${esc(st.text)}」です</p></div></div>
+    <p>まだ家にありますか？　選んだ日数のあとに、また知らせます。</p>
+    <div class="stack">
+      ${[[7, "1週間後にまた知らせる"], [14, "2週間後にまた知らせる"], [30, "1か月後にまた知らせる"]].map(([n, t]) => `<button type="button" class="btn ghost wide" data-snooze="${n}">${t}</button>`).join("")}
+      <button type="button" class="btn danger wide" data-snooze="0">ただ消す（明日の朝また入ります）</button>
+      <button type="button" class="linkish" id="sCancel">やめる</button>
+    </div>
+  `, sheet => {
+    sheet.querySelector("#sCancel").onclick = closeSheet;
+    sheet.querySelectorAll("[data-snooze]").forEach(b => b.onclick = () => {
+      const n = Number(b.dataset.snooze);
+      closeSheet();
+      if (!n) {
+        queue(removeOp("list", r.id));
+        toast(`「${r.name}」を消しました`, () => queue(upsertOp("list", r)));
+        return;
+      }
+      // 数え始めの日をずらして、n日後に「あと lead 日」になるようにする
+      const prevLast = it.last || "";
+      const start = addDays(todayISO(), n + lead() - cycleOf(it));
+      queue(removeOp("list", r.id), upsertOp("items", { id: it.id, last: start }));
+      toast(`${it.name}：${shortDate(addDays(todayISO(), n))}ごろにまた知らせます`, () => queue(upsertOp("list", r), upsertOp("items", { id: it.id, last: prevLast })));
+    });
+  });
 }
 
 function clearDone() {
@@ -603,8 +713,9 @@ function renderList() {
     </div>` : "";
 
   const sortKey = r => String(r.createdAt || "");
-  const open = state.list.filter(r => !isTrue(r.done)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
-  const done = state.list.filter(r => isTrue(r.done)).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
+  const held = r => holding.has(String(r.id));
+  const open = state.list.filter(r => !isTrue(r.done) || held(r)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const done = state.list.filter(r => isTrue(r.done) && !held(r)).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
   $("openBox").innerHTML = open.length ? open.map(todoRow).join("") : `<p class="empty">買う物はありません 🎉</p>`;
   $("doneBox").innerHTML = done.length ? `
     <div class="panel">
@@ -613,6 +724,13 @@ function renderList() {
     </div>` : "";
 }
 
+const holding = new Set();
+let holdTimer = null;
+function holdInPlace(id) {
+  holding.add(String(id));
+  clearTimeout(holdTimer);
+  holdTimer = setTimeout(() => { holding.clear(); render(); }, 2500);   // 最後にチェックしてから2.5秒たったら、まとめて下へ
+}
 const CHECK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>`;
 function todoRow(r) {
   const it = r.fromItem ? itemById(r.fromItem) : null;
@@ -659,6 +777,8 @@ function renderItems() {
 
 function itemRow({ it, st }) {
   const every = Number(it.every) || DEFAULT_EVERY;
+  const learned = autoOn(it) ? learnCycle(it) : null;
+  const started = it.last && !buysOf(it.id).some(b => String(b.date).slice(0, 10) === String(it.last).slice(0, 10));
   const listed = openEntryOf(it.id);
   if (st.left === null) {
     return `
@@ -677,7 +797,7 @@ function itemRow({ it, st }) {
       <button class="open" data-act="editItem" data-id="${esc(it.id)}">
         <span class="ico">${iconOfItem(it)}</span>
         <span><span class="name">${esc(it.name)}</span>
-        <span class="meta">${shortDate(it.last)}に買った・${every}日ごと・次は${shortDate(next)}ごろ${listed ? "・メモに入っています" : ""}</span></span>
+        <span class="meta">${shortDate(it.last)}${started ? "から数え始め" : "に買った"}・${every}日ごと${learned ? "（記録から）" : "（目安）"}・次は${shortDate(next)}ごろ${listed ? "・メモに入っています" : ""}</span></span>
       </button>
       <span class="status ${st.cls}">${esc(st.text)}</span>
       <div class="bar ${st.cls}"><div style="width:${pct}%"></div></div>
@@ -744,7 +864,7 @@ function editItem(id) {
   const it = id ? itemById(id) : null;
   const cat = it?.cat || "日用品";
   const hist = it ? buysOf(it.id) : [];
-  const avg = it ? averageGap(it.id) : null;
+  const learned = it ? learnCycle(it) : null;
   openSheet(`
     <h2>${it ? "定期品を直す" : "定期品を追加"}</h2>
     <div class="field"><span class="label">品名</span><input id="fName" value="${esc(it?.name || "")}" placeholder="例：食器用洗剤" autocomplete="off"></div>
@@ -753,13 +873,19 @@ function editItem(id) {
       <div class="emoji-grid" id="fIconGrid" hidden></div>
     </div>
     <div class="field"><span class="label">分類</span><div class="chips" id="fCats">${CATS.map(c => `<button type="button" class="chip small" data-cat="${esc(c)}" aria-pressed="${c === cat}">${esc(c)}</button>`).join("")}</div></div>
-    <div class="field"><span class="label">何日ごとに買うか</span>
-      <div class="row2"><input id="fEvery" type="number" inputmode="numeric" min="1" max="365" value="${esc(it?.every || DEFAULT_EVERY)}"><div class="chips" id="fEveryChips">${everyChips(it?.every || DEFAULT_EVERY)}</div></div>
-      ${avg ? `<p class="note">これまでの平均は ${avg}日ごと <button type="button" class="linkish" id="fUseAvg">${avg}日にする</button></p>` : ""}
+    ${it ? `<div class="panel stack" style="padding:12px 14px">
+      <span class="label">いまの通知の周期</span>
+      <p><b style="font-size:20px">${cycleOf(it)}日</b>ごと　<span class="note">${learned && autoOn(it) ? (learned.how === "qty" ? "値段・個数の記録から自動" : "買った記録から自動") : "目安の日数"}</span></p>
+      <p class="note">${learned ? esc(learned.text) : "2回以上買った記録がたまると、記録から自動で決めます。買ったときに個数も入れると、量に合わせた日数になります。"}</p>
+      <label style="display:flex;gap:8px;align-items:center;font-size:14px"><input type="checkbox" id="fAuto" ${autoOn(it) ? "checked" : ""} style="width:20px;height:20px">記録から自動で決める</label>
+    </div>` : ""}
+    <div class="field"><span class="label">目安の日数（記録が少ないうちはこれで知らせます）</span>
+      <div class="row2"><input id="fEvery" type="number" inputmode="numeric" min="1" max="365" value="${esc(it ? baseOf(it) : DEFAULT_EVERY)}"><div class="chips" id="fEveryChips">${everyChips(it ? baseOf(it) : DEFAULT_EVERY)}</div></div>
     </div>
-    <div class="field"><span class="label">最後に買った日（空なら未記録）</span><input id="fLast" type="date" value="${esc(String(it?.last || "").slice(0, 10))}" max="${todayISO()}"></div>
-    ${hist.length ? `<div class="field"><span class="label">買った記録</span><div>${hist.slice(0, 8).map(b => `
-      <div class="hist"><span>${esc(String(b.date).slice(0, 10))}${b.by ? `（${esc(b.by)}）` : ""}</span><button type="button" class="linkish danger" data-buy="${esc(b.id)}">消す</button></div>`).join("")}</div></div>` : ""}
+    <div class="field"><span class="label">個数の単位</span><input id="fUnit" value="${esc(it?.unit || "")}" placeholder="例：個・本・ロール・袋・kg" autocomplete="off"></div>
+    <div class="field"><span class="label">${it ? "最後に買った日（数え始めの日）" : "数え始める日（ふつうは今日のまま）"}</span><input id="fLast" type="date" value="${esc(it ? String(it.last || "").slice(0, 10) : todayISO())}" max="${todayISO()}"></div>
+    ${hist.length ? `<div class="field"><span class="label">買った記録</span><div>${hist.slice(0, 10).map(b => `
+      <div class="hist"><span>${esc(String(b.date).slice(0, 10))}${isTrue(b.approx) ? "（だいたい）" : ""}<br><span class="note">${esc(buyLine(b, it))}</span></span><span><button type="button" class="linkish" data-buyedit="${esc(b.id)}">直す</button><button type="button" class="linkish danger" data-buy="${esc(b.id)}">消す</button></span></div>`).join("")}</div></div>` : ""}
     <div class="btns"><button type="button" class="btn ghost" id="fCancel">やめる</button><button type="button" class="btn" id="fSave">保存</button></div>
     ${it ? `<button type="button" class="linkish danger" id="fDelete">この定期品を消す</button>` : ""}
   `, sheet => {
@@ -790,12 +916,22 @@ function editItem(id) {
       sheet.querySelector("#fEvery").value = b.dataset.every; syncEvery();
     };
     sheet.querySelector("#fEvery").oninput = syncEvery;
-    const useAvg = sheet.querySelector("#fUseAvg");
-    if (useAvg) useAvg.onclick = () => { sheet.querySelector("#fEvery").value = avg; syncEvery(); };
     sheet.querySelectorAll("[data-buy]").forEach(b => b.onclick = () => {
-      queue(removeOp("buys", b.dataset.buy));
-      b.closest(".hist").remove();
+      const gone = state.buys.find(x => String(x.id) === String(b.dataset.buy));
+      if (!gone || !confirm(`${String(gone.date).slice(0, 10)}の買った記録を消しますか？`)) return;
+      const prevLast = it.last || "";
+      const o = [removeOp("buys", gone.id)];
+      // 消したのが「最後に買った日」の記録なら、残っている中で一番新しい日に戻す
+      if (String(prevLast).slice(0, 10) === String(gone.date).slice(0, 10)) {
+        const rest = buysOf(it.id).filter(x => String(x.id) !== String(gone.id));
+        o.push(upsertOp("items", { id: it.id, last: rest.length ? String(rest[0].date).slice(0, 10) : prevLast }));
+      }
+      queue(...o);
+      recalc(it.id);
+      editItem(it.id);
+      toast("買った記録を消しました", () => { queue(upsertOp("buys", gone), upsertOp("items", { id: it.id, last: prevLast })); recalc(it.id); });
     });
+    sheet.querySelectorAll("[data-buyedit]").forEach(b => b.onclick = () => buyDetail(b.dataset.buyedit, () => editItem(it.id)));
     sheet.querySelector("#fCancel").onclick = closeSheet;
     sheet.querySelector("#fSave").onclick = () => {
       const name = norm(sheet.querySelector("#fName").value);
@@ -804,10 +940,14 @@ function editItem(id) {
       if (!name) { toast("品名を入れてください"); return; }
       if (!(every >= 1 && every <= 365)) { toast("日数は1〜365で入れてください"); return; }
       if (!it && state.items.some(i => norm(i.name) === name)) { toast(`「${name}」はもう登録されています`); return; }
-      const rec = { id: it?.id || newId(), name, cat: pickedCat, every, last: last || "", icon: pickedIcon };
+      const auto = it ? sheet.querySelector("#fAuto").checked : true;
+      const rec = { id: it?.id || newId(), name, cat: pickedCat, base: every, every, auto, unit: norm(sheet.querySelector("#fUnit").value), last: last || "", icon: pickedIcon };
       const o = [upsertOp("items", rec)];
-      if (last && (!it || String(it.last).slice(0, 10) !== last)) o.push(upsertOp("buys", { id: newId(), itemId: rec.id, date: last, by: who() }));
+      // 登録したときの日付は「数え始め」。あとから日付を変えたときは、その日に買った記録にする
+      // 手で入れた日付は「だいたい」として、周期の計算には使わない
+      if (it && last && String(it.last).slice(0, 10) !== last) o.push(upsertOp("buys", { id: newId(), itemId: rec.id, date: last, by: who(), approx: true }));
       queue(...o);
+      recalc(rec.id);
       closeSheet();
       toast(it ? "直しました" : `「${name}」を登録しました`);
     };
@@ -820,6 +960,58 @@ function editItem(id) {
       toast(`「${it.name}」を消しました`);
     };
     if (!it) setTimeout(() => sheet.querySelector("#fName").focus(), 50);
+  });
+}
+
+// 買った記録の1行（値段・個数・お店）
+function buyLine(b, it) {
+  const unit = it?.unit || "個";
+  const parts = [];
+  if (num(b.price)) parts.push(`${num(b.price).toLocaleString("ja-JP")}円`);
+  if (num(b.qty)) parts.push(`${num(b.qty)}${unit}`);
+  if (num(b.price) && num(b.qty)) parts.push(`1${unit}あたり${+(num(b.price) / num(b.qty)).toFixed(1)}円`);
+  if (b.store) parts.push(String(b.store));
+  if (b.by) parts.push(`${b.by}が記録`);
+  return parts.join("・") || "値段・個数はまだ";
+}
+
+// 買ったときの値段・個数・お店を入れる
+function buyDetail(buyId, after) {
+  const b = state.buys.find(x => String(x.id) === String(buyId));
+  if (!b || !b.itemId) { toast("記録が見つかりませんでした"); return; }
+  const it = itemById(b.itemId);
+  if (!it) return;
+  const prev = realBuys(it.id).filter(x => x.date < String(b.date).slice(0, 10) && x.qty > 0).pop();
+  const stores = [...new Set(state.buys.map(x => norm(x.store)).filter(Boolean))];
+  openSheet(`
+    <div style="display:flex;gap:12px;align-items:center"><span class="ico big">${iconOfItem(it)}</span><div><h2>${esc(it.name)}</h2><p class="note">${esc(String(b.date).slice(0, 10))}に買った分</p></div></div>
+    <div class="row2">
+      <div class="field"><span class="label">値段（円）</span><input id="bPrice" type="number" inputmode="numeric" min="0" value="${esc(num(b.price) || "")}" placeholder="例：398"></div>
+      <div class="field"><span class="label">個数</span><input id="bQty" type="number" inputmode="decimal" min="0" step="any" value="${esc(num(b.qty) || "")}" placeholder="${prev ? `前回 ${prev.qty}` : "例：12"}"></div>
+    </div>
+    <div class="field"><span class="label">個数の単位（この品物で共通）</span>
+      <input id="bUnit" value="${esc(it.unit || "")}" placeholder="個" autocomplete="off">
+      <div class="chips">${["個", "本", "ロール", "袋", "箱", "パック", "枚", "kg", "g", "ml", "L"].map(u => `<button type="button" class="chip small" data-unit="${u}">${u}</button>`).join("")}</div>
+    </div>
+    <div class="field"><span class="label">お店</span><input id="bStore" list="storeHints" value="${esc(b.store || "")}" placeholder="例：スギ薬局 岐南店" autocomplete="off">
+      <datalist id="storeHints">${stores.map(x => `<option value="${esc(x)}">`).join("")}</datalist></div>
+    <p class="note">個数を入れておくと「1日にどれだけ使うか」が分かり、たくさん買ったときは通知が遅く、少なく買ったときは早くなります。</p>
+    <div class="btns"><button type="button" class="btn ghost" id="bCancel">やめる</button><button type="button" class="btn" id="bSave">保存</button></div>
+  `, sheet => {
+    sheet.querySelectorAll("[data-unit]").forEach(x => x.onclick = () => { sheet.querySelector("#bUnit").value = x.dataset.unit; });
+    sheet.querySelector("#bCancel").onclick = () => { closeSheet(); after?.(); };
+    sheet.querySelector("#bSave").onclick = () => {
+      const price = num(sheet.querySelector("#bPrice").value), qty = num(sheet.querySelector("#bQty").value);
+      const unit = norm(sheet.querySelector("#bUnit").value), store = norm(sheet.querySelector("#bStore").value);
+      const o = [upsertOp("buys", { id: b.id, price: price || "", qty: qty || "", store })];
+      if (unit !== (it.unit || "")) o.push(upsertOp("items", { id: it.id, unit }));
+      queue(...o);
+      recalc(it.id);
+      closeSheet();
+      const now = itemById(it.id);
+      toast(now?.last ? `保存しました。次は${shortDate(addDays(String(now.last).slice(0, 10), cycleOf(now)))}ごろ（${cycleOf(now)}日ごと）` : "保存しました");
+      after?.();
+    };
   });
 }
 
@@ -859,13 +1051,13 @@ function pickCandidates() {
       <div class="field"><span class="label">${esc(title)}</span><div class="chips">
         ${items.map(([n, days]) => have.has(n) ? `<span class="chip small" style="opacity:.45">${iconAuto(n) || CAT_ICON[cat]} ${esc(n)} ✓</span>` : `<button type="button" class="chip small" data-name="${esc(n)}" data-cat="${esc(cat)}" data-every="${days}" aria-pressed="false">${iconAuto(n) || CAT_ICON[cat]} ${esc(n)} <small style="opacity:.7">${days}日</small></button>`).join("")}
       </div></div>`).join("")}
-    <div class="field"><span class="label">最後に買った日</span>
-      <div class="chips" id="cWhen"><button type="button" class="chip small" data-when="" aria-pressed="true">あとで1つずつ入れる</button><button type="button" class="chip small" data-when="0" aria-pressed="false">全部 今日にする</button></div>
-      <p class="note">全部を同じ日にすると、1か月後にまとめて知らせが来ます。</p>
+    <div class="field"><span class="label">いつから数えるか</span>
+      <div class="chips" id="cWhen"><button type="button" class="chip small" data-when="0" aria-pressed="true">今日から数え始める</button><button type="button" class="chip small" data-when="" aria-pressed="false">あとで1つずつ入れる</button></div>
+      <p class="note">今日から数え始めると、目安の日数がたったころに知らせます。そのあとは買った日から数え直します。</p>
     </div>
     <div class="btns"><button type="button" class="btn ghost" id="cCancel">やめる</button><button type="button" class="btn" id="cSave" disabled>追加する</button></div>
   `, sheet => {
-    let when = "";
+    let when = "0";
     sheet.addEventListener("click", e => {
       const b = e.target.closest("[data-name]");
       if (b) {
@@ -886,8 +1078,7 @@ function pickCandidates() {
       picked.forEach(key => {
         const [name, cat, days] = key.split("\t");
         const id = newId();
-        o.push(upsertOp("items", { id, name, cat, every: Number(days) || DEFAULT_EVERY, last }));
-        if (last) o.push(upsertOp("buys", { id: newId(), itemId: id, date: last, by: who() }));
+        o.push(upsertOp("items", { id, name, cat, base: Number(days) || DEFAULT_EVERY, every: Number(days) || DEFAULT_EVERY, auto: true, last }));
       });
       queue(...o);
       closeSheet();
@@ -950,7 +1141,7 @@ document.addEventListener("click", e => {
     case "addDue": { const it = itemById(id); if (it) { addToList(it.name, it.id); toast(`「${it.name}」をメモに入れました`); } break; }
     case "addAllDue": dueNotListed().forEach(({ it }) => addToList(it.name, it.id)); toast("メモに入れました"); break;
     case "boughtToday": markBought(id); break;
-    case "boughtAgo": markBought(id, addDays(todayISO(), -Number(b.dataset.ago))); break;
+    case "boughtAgo": markBought(id, addDays(todayISO(), -Number(b.dataset.ago)), Number(b.dataset.ago) > 0); break;
     case "editItem": editItem(id); break;
     case "pickIcon": pickIcon(id); break;
     case "catFilter": state.catFilter = b.dataset.cat; render(); break;
