@@ -256,31 +256,48 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
 
 <script>
 "use strict";
-const APP_VERSION = "2";
+const APP_VERSION = "3";
 const NEED_SERVER = 1;   // このアプリに必要なスプレッドシート側（Apps Script）の版
 const VAPID_PUBLIC = "BIGn9zANQNFWKftvzFc-4O-YBKAypD5CZmjrG07fW13PAUSMWWNNkfcgQaal_s1plwwe9qoS9PorwlTMmZxArEQ";
 const CATS = ["日用品", "調味料", "食品", "その他"];
 const DEFAULT_EVERY = 30;
 const DEFAULT_LEAD = 3;
-const CANDIDATES = {
-  "日用品": ["トイレットペーパー", "ティッシュ", "食器用洗剤", "洗濯洗剤", "柔軟剤", "シャンプー", "コンディショナー", "ボディソープ", "ハンドソープ", "歯みがき粉", "ゴミ袋", "キッチンペーパー", "ラップ", "スポンジ"],
-  "調味料": ["醤油", "味噌", "砂糖", "塩", "料理酒", "みりん", "サラダ油", "ごま油", "マヨネーズ", "ケチャップ", "めんつゆ", "だしの素", "ポン酢", "コンソメ"],
-};
+// 候補（二人暮らし・アパート向けにユーザーと決めた一覧。日数は目安で、あとで1つずつ直せる）
+const CANDIDATES = [
+  { title: "紙もの", cat: "日用品", items: [["トイレットペーパー", 30], ["ティッシュ", 30], ["キッチンペーパー", 30], ["ウェットティッシュ", 45]] },
+  { title: "洗濯", cat: "日用品", items: [["洗濯洗剤", 30], ["柔軟剤", 30], ["おしゃれ着洗剤", 90]] },
+  { title: "キッチン", cat: "日用品", items: [["食器用洗剤", 30], ["キッチンハイター", 30], ["スポンジ", 30], ["ラップ", 45], ["アルミホイル", 90], ["ジップ袋", 60], ["排水口ネット", 30]] },
+  { title: "掃除・ゴミ", cat: "日用品", items: [["岐南町のゴミ袋", 30], ["トイレ洗剤", 30], ["お風呂ハイター", 30], ["フローリングシート", 30], ["トイレ掃除シート", 45], ["消臭剤・芳香剤", 60], ["防虫剤", 180]] },
+  { title: "お風呂・洗面", cat: "日用品", items: [["シャンプー", 45], ["コンディショナー", 45], ["ボディソープ", 30], ["ハンドソープ", 45], ["歯みがき粉", 30], ["歯ブラシ", 30], ["洗顔料", 45], ["カミソリの替刃", 30], ["綿棒", 90]] },
+  { title: "衛生・薬", cat: "日用品", items: [["マスク", 30], ["生理用品", 30], ["おしりふき", 30], ["絆創膏", 180], ["常備薬", 180]] },
+  { title: "調味料（液体）", cat: "調味料", items: [["醤油", 30], ["みりん", 45], ["料理酒", 45], ["酢", 60], ["めんつゆ", 30], ["ポン酢", 45], ["白だし", 45], ["ソース", 60]] },
+  { title: "調味料（粉・その他）", cat: "調味料", items: [["塩", 90], ["砂糖", 60], ["こしょう", 90], ["だしの素", 45], ["コンソメ", 60], ["鶏ガラスープの素", 60], ["味噌", 30], ["マヨネーズ", 30], ["ケチャップ", 45], ["すりごま", 30], ["いりごま", 30], ["片栗粉", 90], ["小麦粉", 90], ["パン粉", 60]] },
+  { title: "油", cat: "調味料", items: [["サラダ油", 45], ["ごま油", 60], ["オリーブオイル", 60]] },
+  { title: "主食・ストック食品", cat: "食品", items: [["米", 30], ["パスタ", 30], ["乾麺（うどん・そば）", 30], ["カレールー", 30], ["コーヒー", 30], ["お茶（ティーバッグ）", 30], ["水（ペットボトル）", 30], ["缶詰", 30], ["冷凍うどん", 30]] },
+  { title: "そのほか", cat: "その他", items: [["電池", 180]] },
+];
 // ---------- 品物のアイコン ----------
 // 名前にこの言葉が入っていたら、このアイコン（上から順に見るので、細かいものを先に書く）
 const ICON_RULES = [
   [["トイレットペーパー", "トイレットペーパ", "ティッシュ", "キッチンペーパー", "ペーパータオル"], "🧻"],
-  [["化粧水", "乳液", "シャンプー", "コンディショナー", "リンス", "トリートメント", "クリーム", "ローション", "日焼け止め"], "🧴"],
-  [["洗濯", "柔軟剤", "漂白"], "🧺"],
-  [["食器用洗剤", "洗剤", "ハンドソープ", "ボディソープ", "石けん", "石鹸", "せっけん", "泡"], "🫧"],
+  [["お風呂", "風呂", "入浴剤", "バスロマン"], "🛁"],
+  [["トイレ"], "🚽"],
+  [["すりごま", "いりごま", "白ごま", "黒ごま", "小麦粉", "片栗粉", "パン粉"], "🌾"],
+  [["缶詰", "ツナ缶", "サバ缶"], "🥫"],
+  [["冷凍"], "🧊"],
+  [["排水口"], "🚰"], [["ジップ", "保存袋"], "🛍️"], [["防虫"], "🧥"], [["カミソリ", "髭剃り", "替刃"], "🪒"], [["生理"], "🌸"], [["綿棒"], "☁️"],
+  [["化粧水", "乳液", "洗顔", "シャンプー", "コンディショナー", "リンス", "トリートメント", "クリーム", "ローション", "日焼け止め"], "🧴"],
+  [["洗濯", "柔軟剤", "漂白", "おしゃれ着"], "🧺"],
+  [["食器用洗剤", "ハイター", "洗剤", "ハンドソープ", "ボディソープ", "石けん", "石鹸", "せっけん", "泡"], "🫧"],
   [["歯みがき", "歯磨き", "歯ブラシ", "ハミガキ", "フロス"], "🪥"],
   [["ゴミ袋", "ごみ袋", "ゴミぶくろ", "ポリ袋"], "🗑️"],
   [["スポンジ", "たわし"], "🧽"],
   [["ラップ", "アルミホイル", "クッキングシート"], "📜"],
-  [["掃除", "クイックル", "ほうき", "モップ"], "🧹"],
+  [["掃除", "フローリング", "クイックル", "ほうき", "モップ"], "🧹"],
   [["電池"], "🔋"], [["電球", "蛍光灯"], "💡"], [["マスク"], "😷"], [["薬", "くすり", "サプリ"], "💊"], [["絆創膏", "ばんそうこう"], "🩹"],
-  [["おむつ", "オムツ", "おしりふき", "ミルク缶", "粉ミルク"], "👶"],
+  [["おむつ", "オムツ", "おしりふき", "お尻ふき", "ミルク缶", "粉ミルク"], "👶"],
   [["入浴剤", "バスロマン"], "🛁"], [["消臭", "芳香剤", "ファブリーズ"], "🌿"],
+  [["ペットボトル", "ミネラルウォーター"], "💧"],
   [["猫", "ねこ", "犬", "いぬ", "ペット", "キャット", "ドッグ"], "🐾"],
   [["花", "観葉"], "💐"],
   [["油揚げ", "厚揚げ"], "🫘"],
@@ -314,7 +331,7 @@ const ICON_CHOICES = [
   "🍶", "🫒", "🧂", "🫙", "🍯", "🍛", "🥛", "🥚", "🧀", "🧈", "🍞", "🍚", "🍝", "🍜", "🥣",
   "🍗", "🥩", "🥓", "🐟", "🦐", "🫘", "🥬", "🧅", "🥕", "🥔", "🍅", "🥒", "🍆", "🫑", "🥦", "🌽", "🧄", "🍄", "🌱", "🥗",
   "🍎", "🍌", "🍊", "🍓", "🍇", "🍋", "🍑", "🍈", "🥝", "🍉", "☕", "🍵", "🧃", "🍺", "🍷", "🥤", "💧",
-  "🍨", "🍫", "🍪", "🍿", "🍱", "🍽️", "🛍️", "🛒", "📦", "🎁", "✏️",
+  "🍨", "🍫", "🍪", "🍿", "🍱", "🚽", "🌾", "🥫", "🧊", "🚰", "🪒", "🌸", "🍽️", "🛍️", "🛒", "📦", "🎁", "✏️",
 ];
 function iconAuto(name) {
   const n = String(name ?? "");
@@ -837,10 +854,10 @@ function pickCandidates() {
   const picked = new Set();
   openSheet(`
     <h2>候補から選ぶ</h2>
-    <p class="note">家でいつも買う物をタップして選んでください。間隔はどれも${DEFAULT_EVERY}日にします（あとで1つずつ直せます）。</p>
-    ${Object.entries(CANDIDATES).map(([cat, names]) => `
-      <div class="field"><span class="label">${esc(cat)}</span><div class="chips">
-        ${names.map(n => have.has(n) ? `<span class="chip small" style="opacity:.45">${iconAuto(n) || CAT_ICON[cat]} ${esc(n)} ✓</span>` : `<button type="button" class="chip small" data-name="${esc(n)}" data-cat="${esc(cat)}" aria-pressed="false">${iconAuto(n) || CAT_ICON[cat]} ${esc(n)}</button>`).join("")}
+    <p class="note">家でいつも買う物をタップして選んでください。日数は二人暮らしの目安です（あとで1つずつ直せます。記録がたまると平均も出ます）。</p>
+    ${CANDIDATES.map(({ title, cat, items }) => `
+      <div class="field"><span class="label">${esc(title)}</span><div class="chips">
+        ${items.map(([n, days]) => have.has(n) ? `<span class="chip small" style="opacity:.45">${iconAuto(n) || CAT_ICON[cat]} ${esc(n)} ✓</span>` : `<button type="button" class="chip small" data-name="${esc(n)}" data-cat="${esc(cat)}" data-every="${days}" aria-pressed="false">${iconAuto(n) || CAT_ICON[cat]} ${esc(n)} <small style="opacity:.7">${days}日</small></button>`).join("")}
       </div></div>`).join("")}
     <div class="field"><span class="label">最後に買った日</span>
       <div class="chips" id="cWhen"><button type="button" class="chip small" data-when="" aria-pressed="true">あとで1つずつ入れる</button><button type="button" class="chip small" data-when="0" aria-pressed="false">全部 今日にする</button></div>
@@ -854,7 +871,8 @@ function pickCandidates() {
       if (b) {
         const on = b.getAttribute("aria-pressed") !== "true";
         b.setAttribute("aria-pressed", String(on));
-        on ? picked.add(b.dataset.name + "\t" + b.dataset.cat) : picked.delete(b.dataset.name + "\t" + b.dataset.cat);
+        const key = [b.dataset.name, b.dataset.cat, b.dataset.every].join("\t");
+        on ? picked.add(key) : picked.delete(key);
         const s = sheet.querySelector("#cSave");
         s.disabled = !picked.size; s.textContent = picked.size ? `${picked.size}件を追加する` : "追加する";
       }
@@ -866,9 +884,9 @@ function pickCandidates() {
       const last = when === "" ? "" : todayISO();
       const o = [];
       picked.forEach(key => {
-        const [name, cat] = key.split("\t");
+        const [name, cat, days] = key.split("\t");
         const id = newId();
-        o.push(upsertOp("items", { id, name, cat, every: DEFAULT_EVERY, last }));
+        o.push(upsertOp("items", { id, name, cat, every: Number(days) || DEFAULT_EVERY, last }));
         if (last) o.push(upsertOp("buys", { id: newId(), itemId: id, date: last, by: who() }));
       });
       queue(...o);
