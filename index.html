@@ -115,6 +115,9 @@ button { cursor: pointer; }
 .x { width: 34px; height: 34px; border: 0; background: none; color: var(--muted); font-size: 20px; border-radius: 8px; }
 .tag { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--track); color: var(--ink-2); white-space: nowrap; }
 .tag.repeat { background: var(--accent-soft); color: var(--accent); }
+.add-store { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); margin-top: -6px; }
+.add-store select { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px 10px; font-size: 16px; max-width: 70%; }
+.store-sub { font-size: 12px; color: var(--muted); padding: 12px 0 2px; border-top: 1px dashed var(--line); }
 .todo .nm { background: none; border: 0; padding: 0; text-align: left; min-width: 0; display: block; width: 100%; }
 .todo .nm .name { display: block; }
 .memo { font-size: 13px; color: var(--ink-2); }
@@ -211,6 +214,7 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
       <input id="addName" placeholder="買う物を入れる（例：牛乳）" list="nameHints" enterkeyhint="done" aria-label="買う物">
       <button class="btn" type="submit">追加</button>
     </form>
+    <label class="add-store">🏪 お店：<select id="addStore" aria-label="買うお店"></select></label>
     <datalist id="nameHints"></datalist>
     <div id="listBanner"></div>
     <div class="chips" id="storeFilter"></div>
@@ -272,7 +276,7 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
 
 <script>
 "use strict";
-const APP_VERSION = "9";
+const APP_VERSION = "10";
 const NEED_SERVER = 1;   // このアプリに必要なスプレッドシート側（Apps Script）の版
 const VAPID_PUBLIC = "BIGn9zANQNFWKftvzFc-4O-YBKAypD5CZmjrG07fW13PAUSMWWNNkfcgQaal_s1plwwe9qoS9PorwlTMmZxArEQ";
 const CATS = ["日用品", "調味料", "食品", "その他"];
@@ -659,22 +663,37 @@ function bindStoreChips(sheet, chipsId, inputId) {
 // ---------- 操作 ----------
 function who() { return cfg?.who || ""; }
 
+// 追加するときのお店（続けて入れる間は同じお店のまま）
+let addStore = load("kaimono.addStore", "");
+function renderAddStore() {
+  const sel = $("addStore");
+  if (!sel || document.activeElement === sel) return;
+  const shops = knownStores().filter(isSpecific);
+  if (addStore && !shops.includes(addStore)) shops.push(addStore);
+  sel.innerHTML = `<option value="">決めない（スーパー・ドラッグストアなどに自動で分ける）</option>` +
+    shops.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("") + `<option value="__new">＋ 新しいお店を入れる…</option>`;
+  sel.value = addStore;
+}
+function setAddStore(v) { addStore = v; save("kaimono.addStore", v); renderAddStore(); }
+
 // 「卵 10個入り」「牛乳 2本」のように、最後に数や量があればメモに分ける
 function splitMemo(text) {
   const m = norm(text).match(/^(.+?)[\s　]+(\S*(?:[0-9０-９]|個|本|枚|袋|パック|入り|箱|kg|ml|ℓ|玉|束|切れ|缶|ロール|g|L)\S*)$/);
   return m ? { name: m[1], memo: m[2] } : { name: norm(text), memo: "" };
 }
 
-function addToList(text, fromItem) {
+function addToList(text, fromItem, store = "") {
   const { name, memo } = fromItem ? { name: norm(text), memo: "" } : splitMemo(text);
   if (!name) return;
   const dup = state.list.find(r => !isTrue(r.done) && norm(r.name) === name);
   if (dup) { toast(`「${name}」はもう入っています`); return; }
   const it = fromItem ? itemById(fromItem) : state.items.find(i => norm(i.name) === name);   // 定期品と同じ名前なら、買ったときに定期品の日付も進める
-  const rec = { id: newId(), name, memo, done: false, doneAt: "", by: who(), fromItem: it ? it.id : "", prevLast: "", createdAt: new Date().toISOString() };
+  const rec = { id: newId(), name, memo, store: canonStore(store), done: false, doneAt: "", by: who(), fromItem: it ? it.id : "", prevLast: "", createdAt: new Date().toISOString() };
   queue(upsertOp("list", rec));
-  const g = storeType(storeOfEntry(rec));
-  if (state.storeFilter !== "すべて" && g !== state.storeFilter) toast(`「${name}」は🏪${g}に入れました（「すべて」で見られます）`);
+  const g = storeOfEntry(rec);
+  const f = state.storeFilter;
+  const visible = f === "すべて" || g === f || (isSpecific(f) && g === storeType(f));
+  if (!visible) toast(`「${name}」は${isSpecific(g) ? "🏪" : "🛒"}${g}に入れました（「すべて」で見られます）`);
 }
 
 // 買い物メモのチェック。定期品から入った物なら、定期品の「最後に買った日」も今日にする
@@ -832,23 +851,34 @@ function renderList() {
   const held = r => holding.has(String(r.id));
   const open = state.list.filter(r => !isTrue(r.done) || held(r)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
   const done = state.list.filter(r => isTrue(r.done) && !held(r)).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
-  // お店の切り替え
+  // お店ごとに分ける：お店の名前があればその店、決めていなければ種類（スーパー/ドラッグストア…）
   const counts = new Map();
-  const groupOf = r => storeType(storeOfEntry(r));
+  const groupOf = r => storeOfEntry(r);
   open.forEach(r => { const g = groupOf(r); counts.set(g, (counts.get(g) || 0) + 1); });
-  // 並びは固定（買い物の途中でボタンの位置が変わらないように）
-  const order = g => { const i = STORE_TYPES.indexOf(g); return i < 0 ? 99 : i; };
+  // 並びは固定（買い物の途中でボタンの位置が変わらないように）：種類の順 → 同じ種類では具体的な店が先、決めていない物が後
+  const order = g => { const i = STORE_TYPES.indexOf(storeType(g)); return (i < 0 ? 99 : i) * 2 + (isSpecific(g) ? 0 : 1); };
   const stores = [...counts.keys()].sort((a, b) => order(a) - order(b) || a.localeCompare(b, "ja"));
+  const label = g => isSpecific(g) ? g : `${g}（お店を決めていない物）`;
   if (state.storeFilter !== "すべて" && !counts.has(state.storeFilter)) state.storeFilter = "すべて";
   $("storeFilter").innerHTML = stores.length > 1 || state.storeFilter !== "すべて"
-    ? ["すべて", ...stores].map(x => `<button class="chip small" data-act="storeFilter" data-store="${esc(x)}" aria-pressed="${x === state.storeFilter}">${x === "すべて" ? "すべて" : `🏪 ${esc(x)} ${counts.get(x)}`}</button>`).join("")
+    ? ["すべて", ...stores].map(x => `<button class="chip small" data-act="storeFilter" data-store="${esc(x)}" aria-pressed="${x === state.storeFilter}">${x === "すべて" ? "すべて" : `${isSpecific(x) ? "🏪" : "🛒"} ${esc(x)} ${counts.get(x)}`}</button>`).join("")
     : "";
   let html;
+  const f = state.storeFilter;
   if (!open.length) html = `<p class="empty">買う物はありません 🎉</p>`;
-  else if (state.storeFilter !== "すべて") html = open.filter(r => groupOf(r) === state.storeFilter).map(todoRow).join("");
-  else if (stores.length > 1) html = stores.map(st => `<div class="store-head">🏪 ${esc(st)} <small>${counts.get(st)}品</small></div>` + open.filter(r => groupOf(r) === st).map(todoRow).join("")).join("");
+  else if (f !== "すべて") {
+    html = open.filter(r => groupOf(r) === f).map(todoRow).join("");
+    // そのお店にいるときは「同じ種類ならどこでもいい物」も下に出す（買い忘れ防止）
+    const type = storeType(f);
+    if (isSpecific(f) && type !== f) {
+      const any = open.filter(r => groupOf(r) === type);
+      if (any.length) html += `<div class="store-sub">🛒 ${esc(type)}ならどこでもいい物（${any.length}）</div>` + any.map(todoRow).join("");
+    }
+  }
+  else if (stores.length > 1) html = stores.map(st => `<div class="store-head">${isSpecific(st) ? "🏪" : "🛒"} ${esc(label(st))} <small>${counts.get(st)}品</small></div>` + open.filter(r => groupOf(r) === st).map(todoRow).join("")).join("");
   else html = open.map(todoRow).join("");
   $("openBox").innerHTML = html;
+  renderAddStore();
   $("doneBox").innerHTML = done.length ? `
     <div class="panel">
       <div class="section-head"><span class="label">買った物（${done.length}）</span><span>${needPrice().length ? `<button class="btn small ghost" data-act="batchPrice">値段をまとめて入れる</button>` : ""}<button class="linkish" data-act="clearDone">片付ける</button></span></div>
@@ -869,7 +899,7 @@ function todoRow(r) {
   const meta = [];
   if (r.memo) meta.push(`<span class="memo">📝 ${esc(r.memo)}</span>`);
   const shop = storeOfEntry(r);
-  if (!isTrue(r.done) && isSpecific(shop) && storeType(shop) !== shop) meta.push(`<span class="tag">🏪 ${esc(shop)}</span>`);
+  if (isTrue(r.done) && isSpecific(shop)) meta.push(`<span class="tag">🏪 ${esc(shop)}</span>`);
   if (it) {
     const st = statusOf(it);
     meta.push(`<span class="tag repeat">定期・${esc(it.every || DEFAULT_EVERY)}日ごと</span>`);
@@ -1399,7 +1429,11 @@ document.addEventListener("click", e => {
     case "editEntry": editEntry(id); break;
     case "batchPrice": batchPrice(); break;
     case "buyDetail": buyDetail(id); break;
-    case "storeFilter": state.storeFilter = b.dataset.store; save("kaimono.storeFilter", state.storeFilter); render(); break;
+    case "storeFilter":
+      state.storeFilter = b.dataset.store; save("kaimono.storeFilter", state.storeFilter);
+      if (state.storeFilter === "すべて" || !isSpecific(state.storeFilter)) setAddStore("");
+      else setAddStore(state.storeFilter);
+      render(); break;
     case "catFilter": state.catFilter = b.dataset.cat; render(); break;
     case "setLead": {
       const n = Number(b.dataset.n);
@@ -1421,9 +1455,14 @@ $("tabs").addEventListener("click", e => {
 $("addForm").addEventListener("submit", e => {
   e.preventDefault();
   const input = $("addName");
-  addToList(input.value);
+  addToList(input.value, null, addStore);
   input.value = "";
   input.focus();
+});
+$("addStore").addEventListener("change", e => {
+  if (e.target.value !== "__new") { setAddStore(e.target.value); return; }
+  const v = canonStore(prompt("お店の名前（例：バロー、スギ薬局）") || "");
+  setAddStore(isSpecific(v) ? v : addStore);
 });
 
 $("itemAdd").onclick = () => editItem(null);
