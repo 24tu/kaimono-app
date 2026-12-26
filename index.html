@@ -35,6 +35,9 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+html { overflow-x: hidden; overflow-x: clip; }
+#v-list, #v-items, #v-settings, .panel, .todo, .add { min-width: 0; max-width: 100%; }
+.add input { min-width: 0; }
 body {
   background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 15px;
   line-height: 1.6; -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
@@ -100,7 +103,7 @@ button { cursor: pointer; }
 .emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
 .emoji-grid button { height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 24px; padding: 0; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
 .emoji-grid button[aria-pressed="true"] { border: 2px solid var(--accent); background: var(--accent-soft); }
-.todo { display: grid; grid-template-columns: auto auto 1fr auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.todo { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .todo:first-child { border-top: 0; }
 .check {
   width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--muted); background: transparent;
@@ -113,10 +116,10 @@ button { cursor: pointer; }
 .todo.done .name { color: var(--muted); text-decoration: line-through; font-weight: 400; font-size: 15px; }
 .todo .meta { font-size: 12px; color: var(--muted); display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: center; }
 .x { width: 34px; height: 34px; border: 0; background: none; color: var(--muted); font-size: 20px; border-radius: 8px; }
-.tag { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--track); color: var(--ink-2); white-space: nowrap; }
+.tag { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--track); color: var(--ink-2); white-space: nowrap; }
 .tag.repeat { background: var(--accent-soft); color: var(--accent); }
 .store-head .sicon { background: none; border: 1px dashed var(--line); border-radius: 8px; padding: 0 4px; font-size: 18px; line-height: 1.4; }
-.todo.has-grip { grid-template-columns: auto auto auto 1fr auto; gap: 8px; }
+.todo.has-grip { grid-template-columns: auto auto auto minmax(0, 1fr) auto; gap: 8px; }
 .grip { touch-action: none; background: none; border: 0; padding: 6px 2px; color: var(--muted); font-size: 20px; line-height: 1; cursor: grab; user-select: none; -webkit-user-select: none; }
 .todo.dragging { background: var(--accent-soft); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.15); position: relative; z-index: 2; }
 .store-logo-big { font-size: 40px; line-height: 1; }
@@ -124,6 +127,8 @@ button { cursor: pointer; }
 .todo .nm { background: none; border: 0; padding: 0; text-align: left; min-width: 0; display: block; width: 100%; }
 .todo .nm .name { display: block; }
 .memo { font-size: 13px; color: var(--ink-2); }
+.store-head .sname { min-width: 0; overflow-wrap: anywhere; }
+.store-head small { flex: none; }
 .store-head { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); padding: 12px 0 2px; border-top: 1px solid var(--line); }
 .store-head:first-child { border-top: 0; padding-top: 0; }
 .store-head small { font-weight: 400; color: var(--muted); }
@@ -278,7 +283,7 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
 
 <script>
 "use strict";
-const APP_VERSION = "11";
+const APP_VERSION = "12";
 const NEED_SERVER = 1;   // このアプリに必要なスプレッドシート側（Apps Script）の版
 const VAPID_PUBLIC = "BIGn9zANQNFWKftvzFc-4O-YBKAypD5CZmjrG07fW13PAUSMWWNNkfcgQaal_s1plwwe9qoS9PorwlTMmZxArEQ";
 const CATS = ["日用品", "調味料", "食品", "その他"];
@@ -929,7 +934,7 @@ function renderList() {
   let html;
   const f = state.storeFilter;
   const rowsOf = g => open.filter(r => groupOf(r) === g).map(r => todoRow(r, g)).join("");
-  const head = (st, n) => `<div class="store-head"><button class="sicon" data-act="storeIcon" data-store="${esc(st)}" aria-label="${esc(st)}のロゴを変える">${esc(storeIcon(st))}</button> ${esc(label(st))} <small>${n}品</small></div>`;
+  const head = (st, n) => `<div class="store-head"><button class="sicon" data-act="storeIcon" data-store="${esc(st)}" aria-label="${esc(st)}のロゴを変える">${esc(storeIcon(st))}</button><span class="sname">${esc(label(st))}</span><small>${n}品</small></div>`;
   if (!open.length) html = `<p class="empty">買う物はありません 🎉</p>`;
   else if (f !== "すべて") {
     html = head(f, counts.get(f)) + rowsOf(f);
