@@ -115,8 +115,11 @@ button { cursor: pointer; }
 .x { width: 34px; height: 34px; border: 0; background: none; color: var(--muted); font-size: 20px; border-radius: 8px; }
 .tag { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--track); color: var(--ink-2); white-space: nowrap; }
 .tag.repeat { background: var(--accent-soft); color: var(--accent); }
-.add-store { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--ink-2); margin-top: -6px; }
-.add-store select { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px 10px; font-size: 16px; max-width: 70%; }
+.store-head .sicon { background: none; border: 1px dashed var(--line); border-radius: 8px; padding: 0 4px; font-size: 18px; line-height: 1.4; }
+.todo.has-grip { grid-template-columns: auto auto auto 1fr auto; gap: 8px; }
+.grip { touch-action: none; background: none; border: 0; padding: 6px 2px; color: var(--muted); font-size: 20px; line-height: 1; cursor: grab; user-select: none; -webkit-user-select: none; }
+.todo.dragging { background: var(--accent-soft); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,.15); position: relative; z-index: 2; }
+.store-logo-big { font-size: 40px; line-height: 1; }
 .store-sub { font-size: 12px; color: var(--muted); padding: 12px 0 2px; border-top: 1px dashed var(--line); }
 .todo .nm { background: none; border: 0; padding: 0; text-align: left; min-width: 0; display: block; width: 100%; }
 .todo .nm .name { display: block; }
@@ -214,7 +217,6 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
       <input id="addName" placeholder="買う物を入れる（例：牛乳）" list="nameHints" enterkeyhint="done" aria-label="買う物">
       <button class="btn" type="submit">追加</button>
     </form>
-    <label class="add-store">🏪 お店：<select id="addStore" aria-label="買うお店"></select></label>
     <datalist id="nameHints"></datalist>
     <div id="listBanner"></div>
     <div class="chips" id="storeFilter"></div>
@@ -276,7 +278,7 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
 
 <script>
 "use strict";
-const APP_VERSION = "10";
+const APP_VERSION = "11";
 const NEED_SERVER = 1;   // このアプリに必要なスプレッドシート側（Apps Script）の版
 const VAPID_PUBLIC = "BIGn9zANQNFWKftvzFc-4O-YBKAypD5CZmjrG07fW13PAUSMWWNNkfcgQaal_s1plwwe9qoS9PorwlTMmZxArEQ";
 const CATS = ["日用品", "調味料", "食品", "その他"];
@@ -660,21 +662,45 @@ function bindStoreChips(sheet, chipsId, inputId) {
   input.addEventListener("input", sync);
 }
 
+// ---------- お店のロゴ（家族で共有。スプレッドシートの設定に保存） ----------
+function storeIcons() {
+  let v = state.settings.storeIcons;
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { v = {}; } }
+  return v && typeof v === "object" ? v : {};
+}
+const storeIcon = st => storeIcons()[st] || (isSpecific(st) ? "🏪" : "🛒");
+const STORE_LOGOS = ["🏪", "🛒", "🏬", "💊", "🔨", "💯", "🏠", "🛍️", "🏷️", "📦", "🥬", "🐟", "🥩", "🍞", "🥛", "🍱", "🧴", "🧻", "⭐", "❤️", "🔴", "🟠", "🟡", "🟢", "🔵", "🟣", "🟤", "⚫"];
+function firstChars(text, n) {
+  const t = String(text || "").trim();
+  if (typeof Intl !== "undefined" && Intl.Segmenter) return [...new Intl.Segmenter("ja", { granularity: "grapheme" }).segment(t)].slice(0, n).map(x => x.segment).join("");
+  return [...t].slice(0, n).join("");
+}
+function editStoreIcon(st) {
+  const cur = storeIcons()[st] || "";
+  openSheet(`
+    <div style="display:flex;gap:12px;align-items:center"><span class="store-logo-big" id="lPrev">${esc(storeIcon(st))}</span><h2>${esc(st)}のロゴ</h2></div>
+    <p class="note">選ぶか、好きな絵文字・文字（2文字まで）を入れてください。家族の画面も同じロゴになります。</p>
+    <div class="emoji-grid" id="lGrid"><button type="button" data-logo="" aria-pressed="${!cur}" style="font-size:12px">もとに戻す</button>${STORE_LOGOS.map(e => `<button type="button" data-logo="${e}" aria-pressed="${cur === e}">${e}</button>`).join("")}</div>
+    <div class="field"><span class="label">好きな絵文字・文字</span><input id="lText" value="${esc(STORE_LOGOS.includes(cur) ? "" : cur)}" placeholder="例：🐸、ス、B" autocomplete="off"></div>
+    <div class="btns"><button type="button" class="btn ghost" id="lCancel">やめる</button><button type="button" class="btn" id="lSave">保存</button></div>
+  `, sheet => {
+    let pick = cur;
+    const prev = () => { sheet.querySelector("#lPrev").textContent = pick || (isSpecific(st) ? "🏪" : "🛒"); sheet.querySelectorAll("#lGrid [data-logo]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.logo === pick))); };
+    sheet.querySelector("#lGrid").onclick = e => { const b = e.target.closest("[data-logo]"); if (!b) return; pick = b.dataset.logo; sheet.querySelector("#lText").value = ""; prev(); };
+    sheet.querySelector("#lText").addEventListener("input", e => { pick = firstChars(e.target.value, 2); prev(); });
+    sheet.querySelector("#lCancel").onclick = closeSheet;
+    sheet.querySelector("#lSave").onclick = () => {
+      const m = { ...storeIcons() };
+      if (pick) m[st] = pick; else delete m[st];
+      state.settings.storeIcons = m; persistCache(); closeSheet(); render();
+      if (!cfg.demo) api("setSetting", { key: "storeIcons", value: m }).then(() => toast("ロゴを変えました")).catch(() => toast("保存できませんでした。あとでもう一度お試しください"));
+      else toast("ロゴを変えました");
+    };
+  });
+}
+
 // ---------- 操作 ----------
 function who() { return cfg?.who || ""; }
-
-// 追加するときのお店（続けて入れる間は同じお店のまま）
-let addStore = load("kaimono.addStore", "");
-function renderAddStore() {
-  const sel = $("addStore");
-  if (!sel || document.activeElement === sel) return;
-  const shops = knownStores().filter(isSpecific);
-  if (addStore && !shops.includes(addStore)) shops.push(addStore);
-  sel.innerHTML = `<option value="">決めない（スーパー・ドラッグストアなどに自動で分ける）</option>` +
-    shops.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("") + `<option value="__new">＋ 新しいお店を入れる…</option>`;
-  sel.value = addStore;
-}
-function setAddStore(v) { addStore = v; save("kaimono.addStore", v); renderAddStore(); }
 
 // 「卵 10個入り」「牛乳 2本」のように、最後に数や量があればメモに分ける
 function splitMemo(text) {
@@ -682,18 +708,55 @@ function splitMemo(text) {
   return m ? { name: m[1], memo: m[2] } : { name: norm(text), memo: "" };
 }
 
-function addToList(text, fromItem, store = "") {
-  const { name, memo } = fromItem ? { name: norm(text), memo: "" } : splitMemo(text);
-  if (!name) return;
+function addToList(text, fromItem, store = "", memoText = null) {
+  const { name, memo } = memoText !== null ? { name: norm(text), memo: norm(memoText) } : fromItem ? { name: norm(text), memo: "" } : splitMemo(text);
+  if (!name) return false;
   const dup = state.list.find(r => !isTrue(r.done) && norm(r.name) === name);
-  if (dup) { toast(`「${name}」はもう入っています`); return; }
+  if (dup) { toast(`「${name}」はもう入っています`); return false; }
   const it = fromItem ? itemById(fromItem) : state.items.find(i => norm(i.name) === name);   // 定期品と同じ名前なら、買ったときに定期品の日付も進める
   const rec = { id: newId(), name, memo, store: canonStore(store), done: false, doneAt: "", by: who(), fromItem: it ? it.id : "", prevLast: "", createdAt: new Date().toISOString() };
   queue(upsertOp("list", rec));
   const g = storeOfEntry(rec);
   const f = state.storeFilter;
   const visible = f === "すべて" || g === f || (isSpecific(f) && g === storeType(f));
-  if (!visible) toast(`「${name}」は${isSpecific(g) ? "🏪" : "🛒"}${g}に入れました（「すべて」で見られます）`);
+  if (!visible) toast(`「${name}」は${storeIcon(g)}${g}に入れました（「すべて」で見られます）`);
+  return true;
+}
+
+// 追加ボタン → 入力画面（名前・メモ・お店）
+function openAddSheet(text = "") {
+  const { name, memo } = splitMemo(text);
+  const f = state.storeFilter;
+  const def = f !== "すべて" && isSpecific(f) ? f : "";
+  const chips = ["", ...knownStores()];
+  openSheet(`
+    <h2>買う物を追加</h2>
+    <div class="field"><span class="label">名前</span><input id="aName" value="${esc(name)}" list="nameHints" placeholder="例：牛乳" autocomplete="off" enterkeyhint="next"></div>
+    <div class="field"><span class="label">メモ（数・大きさ・銘柄など）</span><input id="aMemo" value="${esc(memo)}" placeholder="例：2本、10個入り、安い方でOK" autocomplete="off" enterkeyhint="done"></div>
+    <div class="field"><span class="label">買うお店</span><input id="aStore" value="${esc(def)}" placeholder="決めない（スーパー・ドラッグストアなどに自動で分ける）" autocomplete="off">
+      <div class="chips" id="aStores">${chips.map(x => `<button type="button" class="chip small" data-store="${esc(x)}" aria-pressed="${x === def}">${x ? `${esc(storeIcon(x))} ${esc(x)}` : "決めない"}</button>`).join("")}</div></div>
+    <div class="btns"><button type="button" class="btn ghost" id="aCancel">やめる</button><button type="button" class="btn ghost" id="aMore">追加して続ける</button><button type="button" class="btn" id="aSave">追加</button></div>
+  `, sheet => {
+    bindStoreChips(sheet, "aStores", "aStore");
+    const nameEl = sheet.querySelector("#aName"), memoEl = sheet.querySelector("#aMemo");
+    const go = () => {
+      if (!norm(nameEl.value)) { toast("名前を入れてください"); nameEl.focus(); return false; }
+      const ok = addToList(nameEl.value, null, sheet.querySelector("#aStore").value, memoEl.value);
+      if (ok) $("addName").value = "";
+      return ok;
+    };
+    sheet.querySelector("#aCancel").onclick = closeSheet;
+    sheet.querySelector("#aSave").onclick = () => { if (go()) closeSheet(); };
+    sheet.querySelector("#aMore").onclick = () => {
+      const n = norm(nameEl.value);
+      if (!go()) return;
+      toast(`「${n}」を追加しました`);
+      nameEl.value = ""; memoEl.value = ""; nameEl.focus();   // お店はそのまま
+    };
+    nameEl.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); memoEl.focus(); } });
+    memoEl.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); memoEl.blur(); } });
+    if (!name) nameEl.focus();
+  });
 }
 
 // 買い物メモのチェック。定期品から入った物なら、定期品の「最後に買った日」も今日にする
@@ -799,6 +862,7 @@ function clearDone() {
 
 // ---------- 画面 ----------
 function render() {
+  if (drag) return;   // 並べ替えの途中は描き直さない
   const ready = !!cfg;
   $("v-setup").hidden = ready;
   $("tabs").hidden = !ready;
@@ -847,9 +911,8 @@ function renderList() {
       </div>
     </div>` : "";
 
-  const sortKey = r => String(r.createdAt || "");
   const held = r => holding.has(String(r.id));
-  const open = state.list.filter(r => !isTrue(r.done) || held(r)).sort((a, b) => sortKey(a).localeCompare(sortKey(b)));
+  const open = state.list.filter(r => !isTrue(r.done) || held(r)).sort((a, b) => ordOf(a) - ordOf(b) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
   const done = state.list.filter(r => isTrue(r.done) && !held(r)).sort((a, b) => String(b.doneAt).localeCompare(String(a.doneAt)));
   // お店ごとに分ける：お店の名前があればその店、決めていなければ種類（スーパー/ドラッグストア…）
   const counts = new Map();
@@ -861,24 +924,24 @@ function renderList() {
   const label = g => isSpecific(g) ? g : `${g}（お店を決めていない物）`;
   if (state.storeFilter !== "すべて" && !counts.has(state.storeFilter)) state.storeFilter = "すべて";
   $("storeFilter").innerHTML = stores.length > 1 || state.storeFilter !== "すべて"
-    ? ["すべて", ...stores].map(x => `<button class="chip small" data-act="storeFilter" data-store="${esc(x)}" aria-pressed="${x === state.storeFilter}">${x === "すべて" ? "すべて" : `${isSpecific(x) ? "🏪" : "🛒"} ${esc(x)} ${counts.get(x)}`}</button>`).join("")
+    ? ["すべて", ...stores].map(x => `<button class="chip small" data-act="storeFilter" data-store="${esc(x)}" aria-pressed="${x === state.storeFilter}">${x === "すべて" ? "すべて" : `${esc(storeIcon(x))} ${esc(x)} ${counts.get(x)}`}</button>`).join("")
     : "";
   let html;
   const f = state.storeFilter;
+  const rowsOf = g => open.filter(r => groupOf(r) === g).map(r => todoRow(r, g)).join("");
+  const head = (st, n) => `<div class="store-head"><button class="sicon" data-act="storeIcon" data-store="${esc(st)}" aria-label="${esc(st)}のロゴを変える">${esc(storeIcon(st))}</button> ${esc(label(st))} <small>${n}品</small></div>`;
   if (!open.length) html = `<p class="empty">買う物はありません 🎉</p>`;
   else if (f !== "すべて") {
-    html = open.filter(r => groupOf(r) === f).map(todoRow).join("");
+    html = head(f, counts.get(f)) + rowsOf(f);
     // そのお店にいるときは「同じ種類ならどこでもいい物」も下に出す（買い忘れ防止）
     const type = storeType(f);
     if (isSpecific(f) && type !== f) {
-      const any = open.filter(r => groupOf(r) === type);
-      if (any.length) html += `<div class="store-sub">🛒 ${esc(type)}ならどこでもいい物（${any.length}）</div>` + any.map(todoRow).join("");
+      const n = counts.get(type) || 0;
+      if (n) html += `<div class="store-sub">${esc(storeIcon(type))} ${esc(type)}ならどこでもいい物（${n}）</div>` + rowsOf(type);
     }
   }
-  else if (stores.length > 1) html = stores.map(st => `<div class="store-head">${isSpecific(st) ? "🏪" : "🛒"} ${esc(label(st))} <small>${counts.get(st)}品</small></div>` + open.filter(r => groupOf(r) === st).map(todoRow).join("")).join("");
-  else html = open.map(todoRow).join("");
+  else html = stores.map(st => head(st, counts.get(st)) + rowsOf(st)).join("");
   $("openBox").innerHTML = html;
-  renderAddStore();
   $("doneBox").innerHTML = done.length ? `
     <div class="panel">
       <div class="section-head"><span class="label">買った物（${done.length}）</span><span>${needPrice().length ? `<button class="btn small ghost" data-act="batchPrice">値段をまとめて入れる</button>` : ""}<button class="linkish" data-act="clearDone">片付ける</button></span></div>
@@ -894,8 +957,15 @@ function holdInPlace(id) {
   holdTimer = setTimeout(() => { holding.clear(); render(); }, 2500);   // 最後にチェックしてから2.5秒たったら、まとめて下へ
 }
 const CHECK_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>`;
-function todoRow(r) {
+// 手で並べた順（order）。まだ並べていない物は、その後ろに入れた順
+function ordOf(r) {
+  if (r.order !== "" && r.order != null && isFinite(r.order)) return Number(r.order);
+  const t = Date.parse(r.createdAt || "");
+  return 1e13 + (isNaN(t) ? 0 : t);
+}
+function todoRow(r, group) {
   const it = r.fromItem ? itemById(r.fromItem) : null;
+  const grip = group !== undefined && !isTrue(r.done);
   const meta = [];
   if (r.memo) meta.push(`<span class="memo">📝 ${esc(r.memo)}</span>`);
   const shop = storeOfEntry(r);
@@ -911,13 +981,51 @@ function todoRow(r) {
   const buy = isTrue(r.done) && it ? state.buys.find(b => String(b.id) === String(r.id)) : null;
   if (buy) meta.push(num(buy.price) ? `<span class="price">💴 ${num(buy.price).toLocaleString("ja-JP")}円</span>` : `<span class="tag repeat" data-act="buyDetail" data-id="${esc(r.id)}" role="button">💴 値段を入れる</span>`);
   return `
-    <div class="todo ${isTrue(r.done) ? "done" : ""}">
+    <div class="todo ${isTrue(r.done) ? "done" : ""}${grip ? " has-grip" : ""}" data-id="${esc(r.id)}"${grip ? ` data-group="${esc(group)}"` : ""}>
+      ${grip ? `<span class="grip" aria-label="${esc(r.name)}を動かす（上下にドラッグ）" role="button">⠿</span>` : ""}
       <button class="check" data-act="toggle" data-id="${esc(r.id)}" aria-label="${esc(r.name)}を${isTrue(r.done) ? "まだにする" : "買ったにする"}">${CHECK_SVG}</button>
       <button class="ico" data-act="pickIcon" data-id="${esc(r.id)}" aria-label="${esc(r.name)}のアイコンを変える">${iconOfEntry(r)}</button>
       <button class="nm" data-act="editEntry" data-id="${esc(r.id)}" aria-label="${esc(r.name)}を直す"><span class="name">${esc(r.name)}</span>${meta.length ? `<span class="meta">${meta.join("")}</span>` : ""}</button>
       <button class="x" data-act="removeEntry" data-id="${esc(r.id)}" aria-label="${esc(r.name)}を消す">×</button>
     </div>`;
 }
+
+let drag = null;
+document.addEventListener("pointerdown", e => {
+  const h = e.target.closest?.(".grip");
+  if (!h) return;
+  const row = h.closest(".todo");
+  e.preventDefault();
+  drag = { row, group: row.dataset.group, pid: e.pointerId };
+  row.classList.add("dragging");
+  try { h.setPointerCapture(e.pointerId); } catch {}
+});
+document.addEventListener("pointermove", e => {
+  if (!drag || e.pointerId !== drag.pid) return;
+  e.preventDefault();
+  const rows = [...$("openBox").querySelectorAll(".todo[data-group]")].filter(x => x.dataset.group === drag.group);
+  const others = rows.filter(x => x !== drag.row);
+  const before = others.find(x => { const b = x.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+  if (before) { if (drag.row.nextElementSibling !== before) before.before(drag.row); }
+  else if (others.length) { const last = others[others.length - 1]; if (last.nextElementSibling !== drag.row) last.after(drag.row); }
+  if (e.clientY < 70) scrollBy(0, -12); else if (e.clientY > innerHeight - 110) scrollBy(0, 12);
+}, { passive: false });
+function endDrag(e) {
+  if (!drag || e.pointerId !== drag.pid) return;
+  const rows = [...$("openBox").querySelectorAll(".todo[data-group]")].filter(x => x.dataset.group === drag.group);
+  drag.row.classList.remove("dragging");
+  drag = null;
+  const o = [];
+  rows.forEach((x, i) => {
+    const r = state.list.find(y => String(y.id) === x.dataset.id);
+    if (r && ordOf(r) !== i) o.push(upsertOp("list", { id: r.id, order: i }));
+  });
+  if (o.length) queue(...o); else render();
+}
+document.addEventListener("pointerup", endDrag);
+document.addEventListener("pointercancel", endDrag);
+// iOS：つまみを持っている間は画面がスクロールしないように
+document.addEventListener("touchmove", e => { if (drag) e.preventDefault(); }, { passive: false });
 
 function renderItems() {
   const cats = ["すべて", ...CATS.filter(c => state.items.some(i => (i.cat || "その他") === c)), ...[...new Set(state.items.map(i => i.cat).filter(c => c && !CATS.includes(c)))]];
@@ -1429,11 +1537,8 @@ document.addEventListener("click", e => {
     case "editEntry": editEntry(id); break;
     case "batchPrice": batchPrice(); break;
     case "buyDetail": buyDetail(id); break;
-    case "storeFilter":
-      state.storeFilter = b.dataset.store; save("kaimono.storeFilter", state.storeFilter);
-      if (state.storeFilter === "すべて" || !isSpecific(state.storeFilter)) setAddStore("");
-      else setAddStore(state.storeFilter);
-      render(); break;
+    case "storeFilter": state.storeFilter = b.dataset.store; save("kaimono.storeFilter", state.storeFilter); render(); break;
+    case "storeIcon": editStoreIcon(b.dataset.store); break;
     case "catFilter": state.catFilter = b.dataset.cat; render(); break;
     case "setLead": {
       const n = Number(b.dataset.n);
@@ -1455,14 +1560,8 @@ $("tabs").addEventListener("click", e => {
 $("addForm").addEventListener("submit", e => {
   e.preventDefault();
   const input = $("addName");
-  addToList(input.value, null, addStore);
-  input.value = "";
-  input.focus();
-});
-$("addStore").addEventListener("change", e => {
-  if (e.target.value !== "__new") { setAddStore(e.target.value); return; }
-  const v = canonStore(prompt("お店の名前（例：バロー、スギ薬局）") || "");
-  setAddStore(isSpecific(v) ? v : addStore);
+  input.blur();   // キーボードを閉じてから入力画面を出す
+  openAddSheet(input.value);
 });
 
 $("itemAdd").onclick = () => editItem(null);
