@@ -99,6 +99,9 @@ button { cursor: pointer; }
 /* 買い物メモ */
 .ico { width: 40px; height: 40px; border-radius: 12px; border: 0; background: var(--track); display: grid; place-items: center; font-size: 24px; line-height: 1; padding: 0; flex: none; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
 .todo.done .ico { opacity: .45; }
+.ico .ph { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; display: block; }
+.due-chip .ph { width: 22px; height: 22px; border-radius: 6px; object-fit: cover; vertical-align: middle; display: inline-block; }
+.photo-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .ico.big { width: 56px; height: 56px; font-size: 34px; border-radius: 16px; }
 .emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; }
 .emoji-grid button { height: 44px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 24px; padding: 0; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
@@ -283,8 +286,8 @@ nav.tabs .count { position: absolute; top: 4px; left: calc(50% + 8px); min-width
 
 <script>
 "use strict";
-const APP_VERSION = "12";
-const NEED_SERVER = 1;   // このアプリに必要なスプレッドシート側（Apps Script）の版
+const APP_VERSION = "13";
+const NEED_SERVER = 1;   // 写真は第3版から（photoOk で確かめる）   // このアプリに必要なスプレッドシート側（Apps Script）の版
 const VAPID_PUBLIC = "BIGn9zANQNFWKftvzFc-4O-YBKAypD5CZmjrG07fW13PAUSMWWNNkfcgQaal_s1plwwe9qoS9PorwlTMmZxArEQ";
 const CATS = ["日用品", "調味料", "食品", "その他"];
 const DEFAULT_EVERY = 30;
@@ -307,6 +310,7 @@ const CANDIDATES = [
 // 名前にこの言葉が入っていたら、このアイコン（上から順に見るので、細かいものを先に書く）
 const ICON_RULES = [
   [["トイレットペーパー", "トイレットペーパ", "ティッシュ", "キッチンペーパー", "ペーパータオル"], "🧻"],
+  [["換気扇", "レンジフード"], "🌀"],
   [["お風呂", "風呂", "入浴剤", "バスロマン"], "🛁"],
   [["トイレ"], "🚽"],
   [["すりごま", "いりごま", "白ごま", "黒ごま", "小麦粉", "片栗粉", "パン粉"], "🌾"],
@@ -359,16 +363,86 @@ const ICON_CHOICES = [
   "🍗", "🥩", "🥓", "🐟", "🦐", "🫘", "🥬", "🧅", "🥕", "🥔", "🍅", "🥒", "🍆", "🫑", "🥦", "🌽", "🧄", "🍄", "🌱", "🥗",
   "🍎", "🍌", "🍊", "🍓", "🍇", "🍋", "🍑", "🍈", "🥝", "🍉", "☕", "🍵", "🧃", "🍺", "🍷", "🥤", "💧",
   "🍨", "🍫", "🍪", "🍿", "🍱", "🚽", "🌾", "🥫", "🧊", "🚰", "🪒", "🌸", "🍽️", "🛍️", "🛒", "📦", "🎁", "✏️",
+  // 日用品・家まわり
+  "🧼", "🪣", "🧤", "🪮", "🧷", "🪡", "🧵", "🕯️", "🪤", "🦟", "🌀", "🔦", "🔌", "🪫", "💨", "🧯", "🪟", "🛏️", "🧦", "👕", "👚", "🩲", "🧢", "👟", "☂️", "🎀", "💄", "💅", "🪞", "🦷", "👁️", "🌡️", "💉", "🧪", "🩺", "🍼", "🧸", "🐶", "🐱", "🌻", "🪴", "♻️", "🔥", "❄️", "✂️", "📎", "🖊️", "📒", "🗂️", "🧾", "💳", "🎂", "🎉",
+  // 食べ物・飲み物
+  "🍖", "🍤", "🍣", "🐙", "🦑", "🦀", "🐚", "🥚", "🍳", "🥞", "🧇", "🥐", "🥖", "🥯", "🥨", "🍙", "🍘", "🍥", "🥟", "🥠", "🍢", "🍡", "🍧", "🍦", "🍰", "🧁", "🍮", "🍩", "🍬", "🍭", "🍯", "🥜", "🌰", "🫐", "🍒", "🍐", "🍏", "🥥", "🥭", "🍍", "🥑", "🫛", "🫚", "🥜", "🌶️", "🧆", "🌮", "🌯", "🥙", "🍕", "🍔", "🍟", "🌭", "🥪", "🍲", "🫕", "🥘", "🍛", "🍠", "🥮", "🧋", "🥃", "🍸", "🍹", "🍾", "🥂", "🫖", "🧉", "🍶",
 ];
 function iconAuto(name) {
   const n = String(name ?? "");
   for (const [words, icon] of ICON_RULES) if (words.some(w => n.includes(w))) return icon;
   return "";
 }
-function iconOfItem(it) { return it.icon || iconAuto(it.name) || CAT_ICON[it.cat] || "🛍️"; }
+function emojiOfItem(it) { return it.icon || iconAuto(it.name) || CAT_ICON[it.cat] || "🛍️"; }
+// 画面に出すアイコン（写真があれば写真、なければ絵文字）
+function iconOfItem(it) { return photoHtml(it.photo) || emojiOfItem(it); }
 function iconOfEntry(r) {
   const it = r.fromItem ? itemById(r.fromItem) : null;
-  return it ? iconOfItem(it) : (r.icon || iconAuto(r.name) || "🛒");
+  return it ? iconOfItem(it) : (photoHtml(r.photo) || r.icon || iconAuto(r.name) || "🛒");
+}
+
+// ---------- 写真のアイコン（スプレッドシートの photos シートに小さくして保存、端末にも覚えておく） ----------
+const PHOTO_KEY = "kaimono.photoCache";
+let photoCache = (() => { try { return JSON.parse(localStorage.getItem(PHOTO_KEY)) || {}; } catch { return {}; } })();
+const PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const photoOk = () => !!cfg && (cfg.demo || (state.serverVersion || 0) >= 3);
+function photoHtml(pid) {
+  const d = pid ? photoCache[String(pid)] : "";
+  return d && PHOTO_RE.test(d) ? `<img class="ph" src="${d}" alt="">` : "";
+}
+function savePhotos() {
+  try { localStorage.setItem(PHOTO_KEY, JSON.stringify(photoCache)); }
+  catch { toast("この端末の保存場所がいっぱいで、写真を覚えておけませんでした"); }
+}
+// 写真 → 真ん中を正方形に切り抜いて 160×160 の JPEG に
+function makePhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const S = 160, c = document.createElement("canvas");
+      c.width = c.height = S;
+      const m = Math.min(img.naturalWidth, img.naturalHeight);
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, S, S);
+      g.drawImage(img, (img.naturalWidth - m) / 2, (img.naturalHeight - m) / 2, m, m, 0, 0, S, S);
+      URL.revokeObjectURL(url);
+      let q = 0.75, d = c.toDataURL("image/jpeg", q);
+      while (d.length > 40000 && q > 0.3) { q -= 0.15; d = c.toDataURL("image/jpeg", q); }
+      resolve(d);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("img")); };
+    img.src = url;
+  });
+}
+function photoButtonsHtml(hasPhoto) {
+  if (!photoOk()) return `<p class="note">📷 商品の写真をアイコンにするには、スプレッドシート側の更新（第3版）が必要です</p>`;
+  return `<div class="btns"><label class="btn ghost photo-btn">📷 写真にする（撮る・選ぶ）<input type="file" accept="image/*" class="phFile" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden"></label>${hasPhoto ? `<button type="button" class="btn ghost phClear">写真をやめる</button>` : ""}</div>`;
+}
+// 写真を選んだら、写真を送ってから品物に結びつける
+async function attachPhoto(sheetName, id, file) {
+  let d;
+  try { d = await makePhoto(file); } catch { toast("写真を読み込めませんでした"); return false; }
+  const pid = "p" + newId();
+  photoCache[pid] = d; savePhotos();
+  queue(upsertOp("photos", { id: pid, data: d }), upsertOp(sheetName, { id, photo: pid }));
+  return true;
+}
+// 足りない写真を取りに行き、使っていない写真は端末から消す
+async function fetchPhotos() {
+  if (!cfg || cfg.demo || (state.serverVersion || 0) < 3) return;
+  const used = new Set([...state.items.map(i => i.photo), ...state.list.map(r => r.photo)].filter(Boolean).map(String));
+  const pending = new Set(ops.filter(o => o.sheet === "photos").map(o => String(o.rec?.id)));
+  let changed = false;
+  Object.keys(photoCache).forEach(id => { if (!used.has(id) && !pending.has(id)) { delete photoCache[id]; changed = true; } });
+  const need = [...used].filter(id => !photoCache[id]);
+  if (need.length) {
+    try {
+      const j = await api("photos", { ids: need });
+      Object.entries(j.photos || {}).forEach(([id, d]) => { if (PHOTO_RE.test(d)) { photoCache[id] = d; changed = true; } });
+    } catch {}
+  }
+  if (changed) { savePhotos(); render(); }
 }
 
 const KEY = { cfg: "kaimono.cfg", cache: "kaimono.cache", ops: "kaimono.ops", tab: "kaimono.tab", push: "kaimono.push" };
@@ -383,7 +457,7 @@ const cached = load(KEY.cache, null);
 const state = {
   tab: load(KEY.tab, "list"),
   items: cached?.items || [], list: cached?.list || [], buys: cached?.buys || [],
-  settings: cached?.settings || {}, subsCount: cached?.subsCount ?? null,
+  settings: cached?.settings || {}, subsCount: cached?.subsCount ?? null, serverVersion: cached?.serverVersion || 0,
   loaded: !!cached, loadError: null, oldServer: false, busy: false,
   catFilter: "すべて",
   storeFilter: load("kaimono.storeFilter", "すべて"),
@@ -414,7 +488,7 @@ function toast(msg, actions) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), actions.length ? 7000 : 2600);
 }
 function persistCache() {
-  save(KEY.cache, { items: state.items, list: state.list, buys: state.buys, settings: state.settings, subsCount: state.subsCount, addNotify: state.addNotify });
+  save(KEY.cache, { items: state.items, list: state.list, buys: state.buys, settings: state.settings, subsCount: state.subsCount, addNotify: state.addNotify, serverVersion: state.serverVersion });
 }
 
 // ---------- スプレッドシートとのやりとり ----------
@@ -436,6 +510,7 @@ async function refresh(quiet) {
   try {
     const j = await api("load");
     state.oldServer = !j.version || j.version < NEED_SERVER;
+    state.serverVersion = Number(j.version) || 0;
     state.items = j.items; state.list = j.list; state.buys = j.buys;
     state.settings = j.settings || {}; state.subsCount = j.subsCount; state.addNotify = j.addNotify ?? null; state.addNotifyError = j.addNotifyError || "";
     ops.forEach(applyLocal);   // まだ送れていない変更を上にかさねる
@@ -443,6 +518,7 @@ async function refresh(quiet) {
     persistCache();
     tidyUp();
     if (!quiet) toast("最新にしました");
+    fetchPhotos();
   } catch (e) {
     state.loadError = e.message === "bad_token" ? "合言葉が違います。設定のつなぎ先を確認してください" : "読み込めませんでした。電波のよい場所でもう一度お試しください";
     if (!quiet || !state.loaded) toast(state.loadError);
@@ -1152,7 +1228,7 @@ function editItem(id) {
     <div class="field"><span class="label">品名</span><input id="fName" value="${esc(it?.name || "")}" placeholder="例：食器用洗剤" autocomplete="off"></div>
     <div class="field"><span class="label">アイコン</span>
       <div style="display:flex;gap:12px;align-items:center"><span class="ico big" id="fIcon"></span><span class="note" id="fIconNote"></span><button type="button" class="btn small ghost" id="fIconOpen">変える</button></div>
-      <div class="emoji-grid" id="fIconGrid" hidden></div>
+      <div id="fIconGrid" hidden>${it ? `<div id="fPhotoBox"></div>` : `<p class="note">📷 写真は、保存したあとに「直す」から付けられます</p>`}<div class="emoji-grid" id="fEmoji"></div></div>
     </div>
     <div class="field"><span class="label">分類</span><div class="chips" id="fCats">${CATS.map(c => `<button type="button" class="chip small" data-cat="${esc(c)}" aria-pressed="${c === cat}">${esc(c)}</button>`).join("")}</div></div>
     ${it ? `<div class="panel stack" style="padding:12px 14px">
@@ -1175,19 +1251,30 @@ function editItem(id) {
   `, sheet => {
     let pickedCat = cat;
     let pickedIcon = it?.icon || "";   // 空なら自動
+    let photo = it?.photo || "";       // 写真（すぐ保存される）
+    let clearPhoto = false;            // 絵文字を選んだら、保存のときに写真をやめる
     bindStoreChips(sheet, "fStores", "fStore");
     const showIcon = () => {
       const name = norm(sheet.querySelector("#fName").value);
-      sheet.querySelector("#fIcon").textContent = pickedIcon || iconAuto(name) || CAT_ICON[pickedCat] || "🛍️";
-      sheet.querySelector("#fIconNote").textContent = pickedIcon ? "自分で選んだアイコン" : "名前から自動";
-      sheet.querySelector("#fIconGrid").innerHTML = emojiGridHtml(pickedIcon);
+      const ph = clearPhoto ? "" : photoHtml(photo);
+      sheet.querySelector("#fIcon").innerHTML = ph || esc(pickedIcon || iconAuto(name) || CAT_ICON[pickedCat] || "🛍️");
+      sheet.querySelector("#fIconNote").textContent = ph ? "写真" : pickedIcon ? "自分で選んだアイコン" : "名前から自動";
+      sheet.querySelector("#fEmoji").innerHTML = emojiGridHtml(ph ? null : pickedIcon);
+      const box = sheet.querySelector("#fPhotoBox");
+      if (box) {
+        box.innerHTML = photoButtonsHtml(!!ph);
+        const f = box.querySelector(".phFile");
+        if (f) f.onchange = async () => { if (f.files[0] && await attachPhoto("items", it.id, f.files[0])) { photo = itemById(it.id)?.photo || ""; clearPhoto = false; showIcon(); } };
+        const c = box.querySelector(".phClear");
+        if (c) c.onclick = () => { clearPhoto = true; showIcon(); };
+      }
     };
     showIcon();
     sheet.querySelector("#fName").addEventListener("input", showIcon);
     sheet.querySelector("#fIconOpen").onclick = () => { const g = sheet.querySelector("#fIconGrid"); g.hidden = !g.hidden; };
-    sheet.querySelector("#fIconGrid").onclick = e => {
+    sheet.querySelector("#fEmoji").onclick = e => {
       const b = e.target.closest("[data-icon]"); if (!b) return;
-      pickedIcon = b.dataset.icon; showIcon();
+      pickedIcon = b.dataset.icon; clearPhoto = true; showIcon();
     };
     sheet.querySelector("#fCats").onclick = e => {
       const b = e.target.closest("[data-cat]"); if (!b) return;
@@ -1227,6 +1314,7 @@ function editItem(id) {
       if (!it && state.items.some(i => norm(i.name) === name)) { toast(`「${name}」はもう登録されています`); return; }
       const auto = it ? sheet.querySelector("#fAuto").checked : true;
       const rec = { id: it?.id || newId(), name, cat: pickedCat, base: every, every, auto, unit: norm(sheet.querySelector("#fUnit").value), last: last || "", icon: pickedIcon };
+      if (clearPhoto) rec.photo = "";
       rec.store = canonStore(sheet.querySelector("#fStore").value);
       const o = [upsertOp("items", rec)];
       // 登録したときの日付は「数え始め」。あとから日付を変えたときは、その日に買った記録にする
@@ -1411,7 +1499,7 @@ function buyDetail(buyId, after) {
 }
 
 function emojiGridHtml(current) {
-  return `<button type="button" data-icon="" aria-pressed="${!current}" style="font-size:12px">自動</button>` +
+  return `<button type="button" data-icon="" aria-pressed="${current === ""}" style="font-size:12px">自動</button>` +
     ICON_CHOICES.map(e => `<button type="button" data-icon="${e}" aria-pressed="${current === e}">${e}</button>`).join("");
 }
 
@@ -1421,18 +1509,25 @@ function pickIcon(id) {
   if (!r) return;
   const it = r.fromItem ? itemById(r.fromItem) : null;
   const current = it ? (it.icon || "") : (r.icon || "");
+  const hasPhoto = !!(it ? it.photo : r.photo);
+  const [sheetName, tid] = it ? ["items", it.id] : ["list", r.id];
   openSheet(`
     <div style="display:flex;gap:12px;align-items:center"><span class="ico big">${iconOfEntry(r)}</span><h2>${esc(r.name)}のアイコン</h2></div>
     ${it ? `<p class="note">定期品「${esc(it.name)}」のアイコンも一緒に変わります</p>` : ""}
-    <div class="emoji-grid" id="iGrid">${emojiGridHtml(current)}</div>
+    ${photoButtonsHtml(hasPhoto)}
+    <div class="emoji-grid" id="iGrid">${emojiGridHtml(hasPhoto ? null : current)}</div>
     <button type="button" class="btn ghost wide" id="iCancel">やめる</button>
   `, sheet => {
     sheet.querySelector("#iCancel").onclick = closeSheet;
     sheet.querySelector("#iGrid").onclick = e => {
       const b = e.target.closest("[data-icon]"); if (!b) return;
-      queue(it ? upsertOp("items", { id: it.id, icon: b.dataset.icon }) : upsertOp("list", { id: r.id, icon: b.dataset.icon }));
+      queue(upsertOp(sheetName, { id: tid, icon: b.dataset.icon, photo: "" }));
       closeSheet();
     };
+    const f = sheet.querySelector(".phFile");
+    if (f) f.onchange = async () => { if (f.files[0] && await attachPhoto(sheetName, tid, f.files[0])) { closeSheet(); toast("写真にしました"); } };
+    const c = sheet.querySelector(".phClear");
+    if (c) c.onclick = () => { queue(upsertOp(sheetName, { id: tid, photo: "" })); closeSheet(); };
   });
 }
 

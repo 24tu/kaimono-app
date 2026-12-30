@@ -1,5 +1,5 @@
 /**
- * おかいものメモ のデータ保存係（Googleスプレッドシートに貼り付けて使う）  第2版
+ * おかいものメモ のデータ保存係（Googleスプレッドシートに貼り付けて使う）  第3版
  *
  * はじめて使うとき:
  *   1. スプレッドシートの「拡張機能」→「Apps Script」を開き、このコードを全部貼り付けて保存
@@ -28,7 +28,7 @@
  *   settings … 共有の設定（lead=何日前から知らせるか など）
  */
 
-const VERSION = 2;
+const VERSION = 3;
 const GITHUB_REPO = "24tu/kaimono-app";   // 通知係（GitHub Actions）がいる場所
 const DISPATCH_GAP_SEC = 40;              // 続けて追加されたときは、この秒数の間は知らせ直さない（通知係が60秒待ってまとめる）
 
@@ -38,8 +38,9 @@ const SHEETS = {
   buys:     ["id", "itemId", "date", "by", "createdAt", "updatedAt"],
   subs:     ["id", "endpoint", "p256dh", "auth", "who", "ua", "createdAt", "updatedAt"],
   settings: ["key", "value"],
+  photos:   ["id", "data", "createdAt", "updatedAt"],   // 写真アイコン（第3版から）
 };
-const EDITABLE = ["items", "list", "buys"];   // アプリが直接書きかえてよいシート
+const EDITABLE = ["items", "list", "buys", "photos"];   // アプリが直接書きかえてよいシート
 const DEFAULT_LEAD = 3;                      // 何日前から「そろそろ」にするか
 const REMIND_AGAIN_DAYS = 3;                 // 買っていない物を何日おきに知らせ直すか
 const KEEP_DONE_DAYS = 3;                    // 買い物メモの「買った」行を何日残すか
@@ -79,6 +80,12 @@ function doPost(e) {
         return reply({ ok: true, id: res.id });
       }
       case "remove":      return reply(withLock(() => { checkEditable(req.sheet); removeRow(req.sheet, req.id); return { ok: true }; }));
+      case "photos": {    // 写真アイコン（ids で指定した物だけ返す）
+        const want = new Set((req.ids || []).map(String));
+        const photos = {};
+        rows("photos").forEach(r => { if (want.has(String(r.id))) photos[r.id] = String(r.data || ""); });
+        return reply({ ok: true, photos });
+      }
       case "setSetting":  return reply(withLock(() => setSetting(String(req.key), req.value)));
       case "subscribe":   return reply(withLock(() => ({ ok: true, id: upsert("subs", req.sub) })));
       case "unsubscribe": return reply(withLock(() => { removeRow("subs", req.id); return { ok: true }; }));
